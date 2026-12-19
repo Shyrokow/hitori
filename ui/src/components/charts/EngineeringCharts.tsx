@@ -8,24 +8,28 @@ import {
   simulateFixedUa,
   sweepDtMin,
 } from "../../api/tauriBridge";
-import type {
-  DtMinSweepResponse,
-  FixedUaSimulationResult,
-  FurnaceEvaluation,
-  NetworkSensitivityParameter,
-  NetworkSensitivityResult,
-  RetrofitAnalysisResult,
-  SensitivityParameter,
-  SensitivityResult,
-  SweepValues,
-  WorkspaceAnalysis,
-  WorkspaceDocument,
+import {
+  streamKind,
+  streamTs,
+  streamTt,
+  type DtMinSweepResponse,
+  type FixedUaSimulationResult,
+  type FurnaceEvaluation,
+  type NetworkSensitivityParameter,
+  type NetworkSensitivityResult,
+  type RetrofitAnalysisResult,
+  type SensitivityParameter,
+  type SensitivityResult,
+  type SweepValues,
+  type WorkspaceAnalysis,
+  type WorkspaceDocument,
 } from "../../types/hint";
 import { ScientificChart, type ChartPolygon, type ChartRefLine, type ChartSeries } from "./ScientificChart";
 
 interface CommonViewProps {
   analysis: WorkspaceAnalysis;
   onUpdateDocument: (updater: (doc: WorkspaceDocument) => WorkspaceDocument) => void;
+  highlightedStreamId?: number | null;
 }
 
 function tSym(a: WorkspaceAnalysis): string {
@@ -35,7 +39,7 @@ function tSym(a: WorkspaceAnalysis): string {
 /* ============================================================================
  * 1. COMPOSITE CURVES + KEMPER HEAT COMPARISON BAR CHART
  * ========================================================================== */
-export const CompositeCurvesView: React.FC<CommonViewProps> = ({ analysis }) => {
+export const CompositeCurvesView: React.FC<CommonViewProps> = ({ analysis, highlightedStreamId }) => {
   const [showUtilities, setShowUtilities] = useState(false);
   const { pinch, hen_eval } = analysis;
   const uT = tSym(analysis);
@@ -102,8 +106,43 @@ export const CompositeCurvesView: React.FC<CommonViewProps> = ({ analysis }) => 
       refs.push({ axis: "y", value: tpH, color: "var(--pinch)", label: `T_пинч,гор = ${tpH.toFixed(1)} ${uT}` });
       refs.push({ axis: "y", value: tpC, color: "var(--pinch)", label: `T_пинч,хол = ${tpC.toFixed(1)} ${uT}` });
     }
+
+    // Split-View synchronized stream band highlight
+    if (highlightedStreamId != null) {
+      const hs = analysis.document.project.streams.find((x) => x.id === highlightedStreamId);
+      if (hs) {
+        const ts = streamTs(hs);
+        const tt = streamTt(hs);
+        const tLo = Math.min(ts, tt);
+        const tHi = Math.max(ts, tt);
+        const isHot = streamKind(hs) === "Hot";
+        const col = isHot ? "var(--hot)" : "var(--cold)";
+        const allX = [...hotPts, ...coldPts].map((p) => p.x);
+        const xMin = allX.length ? Math.min(...allX) : 0;
+        const xMax = allX.length ? Math.max(...allX) : 100;
+        if (tHi > tLo + 1e-4) {
+          polys.push({
+            id: `hl-stream-${hs.id}`,
+            fill: isHot ? "rgba(220, 38, 38, 0.14)" : "rgba(37, 99, 235, 0.14)",
+            stroke: isHot ? "#dc2626" : "#2563eb",
+            points: [
+              { x: xMin, y: tLo },
+              { x: xMax, y: tLo },
+              { x: xMax, y: tHi },
+              { x: xMin, y: tHi },
+            ],
+          });
+        }
+        refs.push({
+          axis: "y",
+          value: tHi,
+          color: col,
+          label: `${isHot ? "H" : "C"}${hs.id} ${hs.name}: ${ts.toFixed(0)}→${tt.toFixed(0)} ${uT}`,
+        });
+      }
+    }
     return { series: s, polygons: polys, refLines: refs };
-  }, [pinch, showUtilities, analysis.document.cost_model, uT]);
+  }, [pinch, showUtilities, analysis.document.cost_model, analysis.document.project.streams, highlightedStreamId, uT]);
 
   // Kemper Heat Comparison Bar Chart numbers
   const maxHeat = Math.max(1, pinch.total_cold_duty);
@@ -223,7 +262,7 @@ export const CompositeCurvesView: React.FC<CommonViewProps> = ({ analysis }) => 
 /* ============================================================================
  * 2. GRAND COMPOSITE CURVE (GCC) + POCKETS + MULTI-UTILITIES + FURNACE
  * ========================================================================== */
-export const GccView: React.FC<CommonViewProps> = ({ analysis }) => {
+export const GccView: React.FC<CommonViewProps> = ({ analysis, highlightedStreamId }) => {
   const { pinch, utility_placement } = analysis;
   const uT = tSym(analysis);
 
@@ -299,6 +338,38 @@ export const GccView: React.FC<CommonViewProps> = ({ analysis }) => {
       label: `УТП (${up.utility_name}) T*=${up.t_shifted.toFixed(1)}`,
     });
   });
+
+  // Split-View synchronized stream shifted-temperature band on GCC
+  if (highlightedStreamId != null) {
+    const hs = analysis.document.project.streams.find((x) => x.id === highlightedStreamId);
+    if (hs) {
+      const isHot = streamKind(hs) === "Hot";
+      const halfShift = hs.dt_shift ?? pinch.dt_min / 2;
+      const shift = isHot ? -halfShift : halfShift;
+      const tLoS = Math.min(streamTs(hs), streamTt(hs)) + shift;
+      const tHiS = Math.max(streamTs(hs), streamTt(hs)) + shift;
+      const xMax = Math.max(10, ...pinch.grand_composite_curve.map((p) => p.enthalpy));
+      if (tHiS > tLoS + 1e-4) {
+        polygons.push({
+          id: `hl-gcc-${hs.id}`,
+          fill: isHot ? "rgba(220, 38, 38, 0.12)" : "rgba(37, 99, 235, 0.12)",
+          stroke: isHot ? "#dc2626" : "#2563eb",
+          points: [
+            { x: 0, y: tLoS },
+            { x: xMax, y: tLoS },
+            { x: xMax, y: tHiS },
+            { x: 0, y: tHiS },
+          ],
+        });
+      }
+      refLines.push({
+        axis: "y",
+        value: tHiS,
+        color: isHot ? "var(--hot)" : "var(--cold)",
+        label: `${isHot ? "H" : "C"}${hs.id} ${hs.name} (T* ${tLoS.toFixed(0)}..${tHiS.toFixed(0)})`,
+      });
+    }
+  }
 
   return (
     <div className="p-3 h-full overflow-auto grid grid-cols-1 xl:grid-cols-3 gap-3">

@@ -5,6 +5,8 @@ import {
   Download,
   Flame,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Scissors,
   Snowflake,
@@ -29,7 +31,25 @@ import {
 } from "../../types/hint";
 import type { SelectedEntity } from "../grid/GridDiagramCanvas";
 
-type BottomTab = "streams" | "exchangers" | "utilities" | "diagnostics" | "rpa" | "loops";
+export interface NetworkBaseline {
+  label: string;
+  pinnedAt: string;
+  dtMin: number;
+  numExchangers: number;
+  numSplits: number;
+  totalHotUtility: number;
+  totalColdUtility: number;
+  totalRecuperated: number;
+  totalArea: number;
+  totalCapex: number;
+  totalOpex: number;
+  totalAnnualCost: number;
+  totalPinchPenalty: number;
+  errorCount: number;
+  warningCount: number;
+}
+
+type BottomTab = "streams" | "exchangers" | "utilities" | "diagnostics" | "rpa" | "loops" | "compare";
 
 interface BottomDockProps {
   analysis: WorkspaceAnalysis;
@@ -42,6 +62,9 @@ interface BottomDockProps {
   onHighlightPath: (path: HeatLoadPath) => void;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
   onAskAi?: (prompt: string) => void;
+  baseline?: NetworkBaseline | null;
+  onPinBaseline?: () => void;
+  onClearBaseline?: () => void;
 }
 
 const InlineTextCell: React.FC<{
@@ -130,6 +153,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onHighlightPath,
   onApplyShift,
   onAskAi,
+  baseline = null,
+  onPinBaseline,
+  onClearBaseline,
 }) => {
   const [tab, setTab] = useState<BottomTab>("streams");
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
@@ -322,6 +348,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               ["diagnostics", `Диагностика (${errCount} / ${warnCount})`],
               ["rpa", "Остающаяся задача (RPA)"],
               ["loops", `Петли (${loops.length}), Пути (${paths.length}) и NAM`],
+              ["compare", baseline ? "Сравнение (📌 База)" : "Сравнение (База)"],
             ] as [BottomTab, string][]
           ).map(([k, lbl]) => (
             <button
@@ -932,6 +959,95 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 <b>{hen_eval.total_utility_pinch_penalty.toFixed(1)} кВт</b>
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === "compare" && (
+          <div className="p-2.5 text-[11.5px] space-y-2">
+            {!baseline ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xs border" style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}>
+                <div style={{ color: "var(--text-secondary)" }}>
+                  Зафиксируйте текущее состояние сети как <b>базовый вариант</b>, затем измените ТО, сплиты,
+                  петли или ΔT<sub>min</sub> — здесь отобразится точное сравнение «Было → Стало» по энергии, площади и TAC.
+                </div>
+                {onPinBaseline && (
+                  <button className="cad-btn cad-btn-primary shrink-0" onClick={onPinBaseline}>
+                    <Pin size={12} /> Зафиксировать базу
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                    База: <b>{baseline.label}</b> (зафиксирована в {baseline.pinnedAt}, ΔT<sub>min</sub> ={" "}
+                    <b className="num">{baseline.dtMin.toFixed(1)} K</b>)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {onPinBaseline && (
+                      <button className="cad-btn" onClick={onPinBaseline} title="Перезаписать базу текущим вариантом">
+                        <Pin size={11} /> Обновить базу
+                      </button>
+                    )}
+                    {onClearBaseline && (
+                      <button className="cad-btn" onClick={onClearBaseline} title="Сбросить базу сравнения">
+                        <PinOff size={11} /> Сбросить
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <table className="cad-table">
+                  <thead>
+                    <tr>
+                      <th>Показатель</th>
+                      <th className="text-right">База</th>
+                      <th className="text-right">Текущий вариант</th>
+                      <th className="text-right">Изменение (Δ)</th>
+                      <th className="text-right">Δ (%)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(
+                      [
+                        ["Горячая утилита Q_H (кВт)", baseline.totalHotUtility, hen_eval.total_hot_utility, 1, true],
+                        ["Холодная утилита Q_C (кВт)", baseline.totalColdUtility, hen_eval.total_cold_utility, 1, true],
+                        ["Рекуперация (кВт)", baseline.totalRecuperated, hen_eval.total_recuperated_duty, 1, false],
+                        ["Суммарная площадь A (м²)", baseline.totalArea, hen_eval.total_area, 1, true],
+                        ["CAPEX ($)", baseline.totalCapex, hen_eval.total_capital_cost, 0, true],
+                        ["OPEX ($/год)", baseline.totalOpex, hen_eval.total_operating_cost, 0, true],
+                        ["Полные затраты TAC ($/год)", baseline.totalAnnualCost, hen_eval.total_annual_cost, 0, true],
+                        ["Число ТО (шт.)", baseline.numExchangers, hen_eval.exchangers.length, 0, true],
+                        ["Штраф пинча (кВт)", baseline.totalPinchPenalty, hen_eval.total_pinch_penalty, 2, true],
+                      ] as [string, number, number, number, boolean][]
+                    ).map(([name, baseVal, currVal, digits, lowerIsBetter]) => {
+                      const diff = currVal - baseVal;
+                      const pct = Math.abs(baseVal) > 1e-6 ? (diff / baseVal) * 100 : null;
+                      const changed = Math.abs(diff) > Math.pow(10, -digits) * 0.5;
+                      const isGood = lowerIsBetter ? diff < 0 : diff > 0;
+                      const col = !changed
+                        ? "var(--text-muted)"
+                        : isGood
+                          ? "var(--recovery)"
+                          : "var(--danger)";
+                      return (
+                        <tr key={name}>
+                          <td className="font-medium">{name}</td>
+                          <td className="num text-right">{baseVal.toFixed(digits)}</td>
+                          <td className="num text-right font-semibold">{currVal.toFixed(digits)}</td>
+                          <td className="num text-right font-bold" style={{ color: col }}>
+                            {changed ? `${diff > 0 ? "+" : ""}${diff.toFixed(digits)}` : "0"}
+                          </td>
+                          <td className="num text-right" style={{ color: col }}>
+                            {pct !== null && changed ? `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%` : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </>
+            )}
           </div>
         )}
 

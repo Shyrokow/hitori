@@ -2,36 +2,18 @@ import React, { useEffect, useMemo, useState } from "react";
 import { BarChart2, RotateCcw, Sliders, X } from "lucide-react";
 import { sweepDtMin } from "../../api/tauriBridge";
 import {
+  DEFAULT_GRID_FORMAT,
   streamDh,
   streamMcp,
   streamTs,
   streamTt,
   type DtMinSweepResponse,
+  type GridFormatSettings,
   type WorkspaceAnalysis,
 } from "../../types/hint";
 import { ScientificChart, type ChartSeries } from "../charts/ScientificChart";
 
-export interface GridFormatSettings {
-  fontSize: number;
-  rowStep: number;
-  branchGap: number;
-  showInlineTemps: boolean;
-  showDutyBadges: boolean;
-  showPinchBand: boolean;
-  showStreamCp: boolean;
-  showRemainingDuty: boolean;
-}
-
-export const DEFAULT_GRID_FORMAT: GridFormatSettings = {
-  fontSize: 10,
-  rowStep: 54,
-  branchGap: 22,
-  showInlineTemps: true,
-  showDutyBadges: true,
-  showPinchBand: true,
-  showStreamCp: true,
-  showRemainingDuty: true,
-};
+export { DEFAULT_GRID_FORMAT, type GridFormatSettings };
 
 interface GridFormatModalProps {
   format: GridFormatSettings;
