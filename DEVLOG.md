@@ -216,10 +216,26 @@
    * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
    * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
 
+### Фаза D2 — Этап 3 (`feat/hint-ranged-splits`): интервальное 4-сегментное расщепление (`Dialogs 151/152`) и автоподгонка $T_{\text{mix}}$
+1. **Интервальная 4-сегментная модель сплита (`crates/hint-core/src/hen.rs`):**
+   * `StreamSplit` расширен обратно совместимыми полями `t_from`, `t_to_branches`, `t_mix`, `is_isothermal`, `parent_branch`.
+   * Реализованы конструкторы `StreamSplit::ranged` (`Dialog 151`), `StreamSplit::isothermal` (`Dialog 152`), энтальпийный расчёт температуры смешения `compute_t_mix` ($H_{\text{mix}} = H(T_{\text{from}}) + \sum f_i (H(T_{\text{to},i}) - H(T_{\text{from}}))$ — работает точно и на нелинейных кусочно-заданных потоках), расчёт нагрузок всех 4 сегментов (`upstream_duty`, `branch_duty`, `downstream_duty`) и вложенное деление ветви `subdivide_branch` (до 4 параллельных ветвей).
+   * Границы ветвей интегрированы в `solve_network()` (`StreamBoundary`, `ExhaustHot/Cold`) и `Run Status` Правило #4 (`TEMP_OUT_OF_RANGE`).
+   * Реализована команда `auto_calculate_split_temperatures()` (точный аналог HINT `WM_COMMAND 32859` → `FUN_0045f770`): автоподгонка $T_{\text{from}}$ по входным ТО, $T_{\text{to},i}$ по ТО на ветвях, пересчёт энтальпийной $T_{\text{mix}}$ и перерешение сети.
+2. **Tauri IPC и UI (`src-tauri/src/lib.rs`, `SplitStreamModal.tsx`, `GridDiagramCanvas.tsx`, `WorkstationModals.tsx`, `InspectorPanel.tsx`, `App.tsx`):**
+   * Добавлены IPC-команды `set_ranged_split_cmd` и `auto_calculate_split_temps_cmd`.
+   * Создан модальный диалог **[SplitStreamModal.tsx](ui/src/components/modals/SplitStreamModal.tsx)** в стиле `Dialogs 151/152`: ввод $T_{\text{from}}$ (с пресетами `От T_нач` / `От пинча`), синхронный ползунок и поля `% / m·cp / ΔH ветви`, независимые целевые температуры $T_{\text{кон}}$ для каждой ветви, добавление вложенных ветвей (до 4), живой расчёт $T_{\text{mix}}$ и кнопка **«Подогнать температуры по ТО»**.
+   * На **Grid Diagram** реализована интервальная отрисовка 4 сегментов (кликабельные входной и выходной участки магистрали `branch: null`, точка деления $T_{\text{from}}$, параллельные ветви с $T_{\text{to}}$, узел смешения $T_{\text{mix}}$ с двойным кликом для настройки).
+   * В окне **PDM Feasibility** добавлен двойной клик по именам потоков `H/C` и кнопка сплита, сразу открывающие `SplitStreamModal` на температуре пинча.
+3. **Верификация Этапа 3:**
+   * `cargo test --offline --workspace`: **33/33 теста PASS** (добавлен комплексный тест на нелинейный 4-сегментный сплит, сохранение энтальпии, вложенное подразделение, `auto_calculate_split_temperatures` и изотермический сплит).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
 ### Следующие шаги (оставшиеся этапы плана `v0.3.0`)
 * [x] **Этап 1 (`feat/core-exact-costs-and-formulas`):** точные таблицы стоимости HINT 2.2 (22/33/6), аннуитет `StandardCrf`/`HintLegacy`, формулы `H(T)/T(H)`.
 * [x] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
-* [ ] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
+* [x] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
 * [ ] **Этап 4 (`feat/parser-int-v22-full`):** полное чтение и запись всех 8 секций `.int` v22 + Golden/round-trip тесты.
 * [ ] **Этап 5 (`feat/core-ua-simulation-and-sensitivity`):** поверочная симуляция при фиксированном $UA$ (`FUN_004265d0`) + сетевой анализ чувствительности.
 * [ ] **Этап 6 (`feat/ui-hint-ux-polish` → `v0.3.0`):** `Shift+Click` петли/пути, контекстные меню, `Format`, `More Plots`, `Autosave`, печать, сборка `Hitori.exe` и релиз `v0.3.0`.
