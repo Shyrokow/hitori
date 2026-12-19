@@ -35,6 +35,7 @@ import {
   applyLoopPathShift,
   autoCalculateSplitTemps,
   exportIntFile,
+  getFileMtime,
   isTauriRuntime,
   listSampleIntFiles,
   newDemoWorkspace,
@@ -175,6 +176,8 @@ export function App() {
   const [selectedSamplePath, setSelectedSamplePath] = useState<string>("");
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [externalFileChanged, setExternalFileChanged] = useState(false);
+  const lastKnownMtimeRef = useRef<number | null>(null);
 
   // Undo / Redo history of WorkspaceDocument snapshots
   const [undoStack, setUndoStack] = useState<WorkspaceDocument[]>([]);
@@ -464,6 +467,15 @@ export function App() {
     setHighlightedPath(null);
     setDirty(false);
     setErrorMsg(null);
+    setExternalFileChanged(false);
+    lastKnownMtimeRef.current = null;
+    if (filePath && filePath.toLowerCase().endsWith(".json") && isTauriRuntime()) {
+      void getFileMtime(filePath)
+        .then((mt) => {
+          lastKnownMtimeRef.current = mt;
+        })
+        .catch(() => {});
+    }
   };
 
   const handleCreateEmptyProject = useCallback(
@@ -557,6 +569,10 @@ export function App() {
       await saveJsonFile(path, analysis.document);
       setCurrentFilePath(path);
       setDirty(false);
+      setExternalFileChanged(false);
+      if (isTauriRuntime()) {
+        lastKnownMtimeRef.current = await getFileMtime(path).catch(() => null);
+      }
       setRecoveryDraft(null);
       try {
         localStorage.removeItem(AUTOSAVE_DOC_KEY);
@@ -576,6 +592,10 @@ export function App() {
       try {
         await saveJsonFile(currentFilePath, analysis.document);
         setDirty(false);
+        setExternalFileChanged(false);
+        if (isTauriRuntime()) {
+          lastKnownMtimeRef.current = await getFileMtime(currentFilePath).catch(() => null);
+        }
         setRecoveryDraft(null);
         try {
           localStorage.removeItem(AUTOSAVE_DOC_KEY);
@@ -604,6 +624,42 @@ export function App() {
       setErrorMsg(`Ошибка экспорта в .int: ${String(err)}`);
     }
   }, [analysis, showToast]);
+
+  // Poll open .hitori.json/.hint.json mtime so edits from external MCP clients (Gemini CLI, Claude Desktop, Cursor) surface immediately
+  useEffect(() => {
+    if (!currentFilePath || !currentFilePath.toLowerCase().endsWith(".json") || !isTauriRuntime()) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void getFileMtime(currentFilePath)
+        .then((mt) => {
+          if (mt === null) return;
+          if (lastKnownMtimeRef.current === null) {
+            lastKnownMtimeRef.current = mt;
+          } else if (mt > lastKnownMtimeRef.current + 200) {
+            setExternalFileChanged(true);
+          }
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [currentFilePath]);
+
+  const handleReloadExternalFile = useCallback(async () => {
+    if (!currentFilePath) return;
+    try {
+      const res = await openJsonFile(currentFilePath);
+      await commitDocument(res.document, { pushUndo: true, markDirty: false });
+      setDirty(false);
+      setExternalFileChanged(false);
+      if (isTauriRuntime()) {
+        lastKnownMtimeRef.current = await getFileMtime(currentFilePath).catch(() => null);
+      }
+      showToast("✓ Обновлено с диска (Ctrl+Z для отката)");
+    } catch (err) {
+      setErrorMsg(`Не удалось перезагрузить обновлённый файл: ${String(err)}`);
+    }
+  }, [commitDocument, currentFilePath, showToast]);
 
   // Quick ΔTmin apply & 1-click optimizer
   const handleApplyDtMin = useCallback(() => {
@@ -1399,7 +1455,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v0.4.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.4.1 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1607,6 +1663,39 @@ export function App() {
           </button>
         </div>
       </div>
+
+      {/* External File Change Banner (MCP / Subscription AI live sync) */}
+      {externalFileChanged && currentFilePath && (
+        <div
+          className="no-print px-3 py-1 border-b text-[11.5px] flex items-center justify-between gap-2 shrink-0"
+          style={{ background: "var(--accent-soft)", borderColor: "var(--accent)", color: "var(--text-main)" }}
+        >
+          <span>
+            Файл <b>{currentFilePath.split(/[\\/]/).pop()}</b> обновлён на диске (например, через MCP-сервер{" "}
+            <code>hitori-mcp</code>). Обновить рабочее пространство?
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button className="cad-btn cad-btn-primary" onClick={() => void handleReloadExternalFile()}>
+              Обновить проект
+            </button>
+            <button
+              className="cad-btn"
+              onClick={() => {
+                setExternalFileChanged(false);
+                if (isTauriRuntime()) {
+                  void getFileMtime(currentFilePath)
+                    .then((mt) => {
+                      lastKnownMtimeRef.current = mt;
+                    })
+                    .catch(() => {});
+                }
+              }}
+            >
+              Скрыть
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Autosave Crash-Recovery Banner */}
       {recoveryDraft && (
@@ -1938,7 +2027,7 @@ export function App() {
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.4.0</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.4.1</span>
         </div>
       </div>
 
@@ -2058,7 +2147,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.4.0 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.4.1 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -2066,7 +2155,7 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori v0.4.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b>Hitori v0.4.1</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN) со встроенным <b>ИИ-ассистентом Hitori AI</b>, полным паритетом с{" "}
                 <b>HINT 2.2</b> и вычислительным ядром Rust (<code>hint-core</code> + <code>hint-ai</code>).
               </p>

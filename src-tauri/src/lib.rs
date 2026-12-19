@@ -922,6 +922,77 @@ fn generate_report_cmd(document: WorkspaceDocument, sections: ReportSections) ->
     GeneratedReport { html, markdown }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct McpSetupInfo {
+    pub binary_path: String,
+    pub binary_exists: bool,
+    pub gemini_cli_json: String,
+    pub claude_desktop_json: String,
+    pub cursor_antigravity_json: String,
+}
+
+#[tauri::command]
+fn get_mcp_setup_info_cmd() -> McpSetupInfo {
+    let bin_name = if cfg!(windows) {
+        "hitori-mcp.exe"
+    } else {
+        "hitori-mcp"
+    };
+
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join(bin_name));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join(bin_name));
+        if let Some(parent) = cwd.parent() {
+            candidates.push(parent.join(bin_name));
+        }
+    }
+
+    let resolved = candidates
+        .iter()
+        .find(|p| p.is_file())
+        .cloned()
+        .unwrap_or_else(|| {
+            candidates
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| PathBuf::from(bin_name))
+        });
+
+    let binary_exists = resolved.is_file();
+    let binary_path = resolved.to_string_lossy().to_string();
+
+    let mcp_block = serde_json::json!({
+        "mcpServers": {
+            "hitori": {
+                "command": binary_path,
+                "args": []
+            }
+        }
+    });
+    let pretty = serde_json::to_string_pretty(&mcp_block).unwrap_or_else(|_| "{}".to_string());
+
+    McpSetupInfo {
+        binary_path,
+        binary_exists,
+        gemini_cli_json: pretty.clone(),
+        claude_desktop_json: pretty.clone(),
+        cursor_antigravity_json: pretty,
+    }
+}
+
+#[tauri::command]
+fn get_file_mtime_cmd(path: String) -> Option<u64> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let dur = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(dur.as_millis() as u64)
+}
+
 #[tauri::command]
 fn ai_provider_presets_cmd() -> Vec<hint_ai::ProviderPresetInfo> {
     hint_ai::provider_presets()
@@ -979,6 +1050,8 @@ pub fn run() {
             run_network_sensitivity_cmd,
             evaluate_furnace_cmd,
             generate_report_cmd,
+            get_mcp_setup_info_cmd,
+            get_file_mtime_cmd,
             ai_provider_presets_cmd,
             ai_test_connection_cmd,
             ai_chat_turn_cmd,

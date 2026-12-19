@@ -16,6 +16,7 @@ import type {
   GeneratedReport,
   HeatExchanger,
   HtcEstimate,
+  McpSetupInfo,
   NetworkSensitivityParameter,
   NetworkSensitivityResult,
   NewEmptyWorkspaceRequest,
@@ -328,7 +329,15 @@ export async function generateReport(
   return invoke("generate_report_cmd", { document, sections });
 }
 
-/* ==================== AI ASSISTANT IPC ==================== */
+/* ==================== AI ASSISTANT & MCP IPC ==================== */
+
+export async function getMcpSetupInfo(): Promise<McpSetupInfo> {
+  return invoke("get_mcp_setup_info_cmd");
+}
+
+export async function getFileMtime(path: string): Promise<number | null> {
+  return invoke("get_file_mtime_cmd", { path });
+}
 
 export async function getAiProviderPresets(): Promise<ProviderPresetInfo[]> {
   return invoke("ai_provider_presets_cmd");

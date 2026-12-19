@@ -1017,6 +1017,16 @@ export interface ProviderPresetInfo {
   requires_api_key: boolean;
   supports_vision: boolean;
   preset_models: string[];
+  free_tier_hint_ru: string;
+  key_url: string;
+}
+
+export interface McpSetupInfo {
+  binary_path: string;
+  binary_exists: boolean;
+  gemini_cli_json: string;
+  claude_desktop_json: string;
+  cursor_antigravity_json: string;
 }
 
 export interface AiConfig {

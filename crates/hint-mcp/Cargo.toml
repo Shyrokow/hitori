@@ -1,0 +1,17 @@
+[package]
+name = "hint-mcp"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Local MCP (Model Context Protocol) server over hint-core for subscription AI clients (Gemini CLI, Claude Desktop, Cursor, Antigravity)"
+
+[[bin]]
+name = "hitori-mcp"
+path = "src/main.rs"
+
+[dependencies]
+hint-core = { path = "../hint-core" }
+hint-ai = { path = "../hint-ai" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
