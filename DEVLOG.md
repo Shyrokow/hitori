@@ -324,7 +324,14 @@
    * Работает мягкая магнитная привязка к вертикали (`±5 px` с зелёной направляющей), перетаскивание доступно сразу без выхода из режима `+Теплообменник`, а в ПКМ-меню добавлены пункты **«Выровнять вертикально»** и **«Сбросить позицию по потоку (авто)»**.
 2. **Верификация `v0.3.5`:** `cargo test --offline --workspace` (**39/39 PASS**), `clippy -D warnings` (**0**), `tsc --noEmit` + `vite build` (**0**), пересобран `Hitori.exe`.
 
-### Итог Фазы D2 (`v0.3.0` → `v0.3.5`) и дальнейшие горизонты
+### Релиз `v0.3.6` (`fix/ru-diagnostics-localization`): полная русификация диагностики и ошибок расчётного ядра
+1. **Локализация всех оставшихся англоязычных сообщений (`hen.rs`, `feasibility.rs`, `loops.rs`, `cost_catalog.rs`, `legacy_int.rs`):**
+   * Переведены на русский все ранние диагностические сообщения `HenIssue.message` (`DT_MIN_VIOLATION`, `TEMP_CROSSOVER`, `CROSS_PINCH_MATCH`, `COLD_UTILITY_ABOVE_PINCH`, `HOT_UTILITY_BELOW_PINCH`, `FT_INFEASIBLE`, `OVER_ASSIGNED_DUTY`, `WRONG_STREAM_KIND`), рекомендации PDM в `feasibility.rs` и все пользовательские тексты ошибок валидации `Err(...)` при сохранении машинных кодов `code` для обратной совместимости и тестов.
+2. **Человекочитаемые названия кодов диагностики в UI (`hint.ts`, `InspectorPanel.tsx`, `BottomDock.tsx`, `ExchangerSpecModal.tsx`):**
+   * Добавлен словарь `formatIssueCode()` для всех 13 диагностических кодов (например, `DT_MIN_VIOLATION` → **«Нарушение ΔT_min»**, `TEMP_CROSSOVER` → **«Температурное пересечение»**, `CROSS_PINCH_MATCH` → **«Перенос тепла через пинч»**); исходный код сохранён во всплывающей подсказке `title`.
+3. **Верификация `v0.3.6`:** `cargo test --offline --workspace` (**39/39 PASS**), `clippy -D warnings` (**0**), `tsc --noEmit` + `vite build` (**0**), пересобран `Hitori.exe`.
+
+### Итог Фазы D2 (`v0.3.0` → `v0.3.6`) и дальнейшие горизонты
 * [x] **Этап 1 (`feat/core-exact-costs-and-formulas`):** точные таблицы стоимости HINT 2.2 (22/33/6), аннуитет `StandardCrf`/`HintLegacy`, формулы `H(T)/T(H)`.
 * [x] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
 * [x] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
