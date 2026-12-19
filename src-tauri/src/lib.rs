@@ -546,6 +546,60 @@ fn set_stream_split_cmd(
 }
 
 #[tauri::command]
+fn set_ranged_split_cmd(
+    mut document: WorkspaceDocument,
+    stream_id: usize,
+    split: Option<StreamSplit>,
+) -> Result<WorkspaceAnalysis, String> {
+    let mut hen = document.to_hen();
+    match split {
+        None => {
+            hen.remove_split(stream_id);
+        }
+        Some(sp) => {
+            let stream = hen
+                .find_stream(stream_id)
+                .cloned()
+                .ok_or_else(|| format!("Поток S{stream_id} не найден"))?;
+            let validated = if stream.is_phase_change || sp.is_isothermal {
+                StreamSplit::isothermal(&stream, sp.fractions)?
+            } else if sp.is_ranged() {
+                let t_from = sp.t_from.unwrap_or_else(|| stream.t_supply());
+                let t_to = if sp.t_to_branches.len() == sp.fractions.len() {
+                    sp.t_to_branches
+                } else {
+                    vec![stream.t_target(); sp.fractions.len()]
+                };
+                StreamSplit::ranged(&stream, sp.fractions, t_from, t_to)?
+            } else {
+                StreamSplit::new(stream_id, sp.fractions)?
+            };
+            hen.set_split(validated)?;
+        }
+    }
+    document.sync_from_hen(&hen);
+    Ok(compute_analysis(document))
+}
+
+#[tauri::command]
+fn auto_calculate_split_temps_cmd(
+    mut document: WorkspaceDocument,
+    stream_id: usize,
+) -> Result<WorkspaceAnalysis, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_pinch_temps: Vec<f64> = fit_utilities_to_gcc(&pinch, &document.utilities)
+        .utility_pinches
+        .into_iter()
+        .map(|u| u.t_shifted)
+        .collect();
+    let mut hen = document.to_hen();
+    let _ = hen.auto_calculate_split_temperatures(stream_id, &util_pinch_temps)?;
+    document.sync_from_hen(&hen);
+    Ok(compute_analysis(document))
+}
+
+#[tauri::command]
 fn apply_loop_path_shift_cmd(
     mut document: WorkspaceDocument,
     steps: Vec<ShiftStep>,
@@ -749,6 +803,8 @@ pub fn run() {
             update_exchanger_cmd,
             remove_exchanger_cmd,
             set_stream_split_cmd,
+            set_ranged_split_cmd,
+            auto_calculate_split_temps_cmd,
             apply_loop_path_shift_cmd,
             analyze_shift_cost_cmd,
             estimate_htc_cmd,
