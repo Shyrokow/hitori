@@ -62,6 +62,7 @@ import {
   SensitivityView,
   SuperTargetView,
 } from "./components/charts/EngineeringCharts";
+import { AiAssistantPanel, type PendingAiPrompt } from "./components/dock/AiAssistantPanel";
 import { BottomDock } from "./components/dock/BottomDock";
 import { InspectorPanel } from "./components/dock/InspectorPanel";
 import { ProjectExplorer } from "./components/dock/ProjectExplorer";
@@ -186,6 +187,8 @@ export function App() {
   const [secondaryTab, setSecondaryTab] = useState<MainTab>("composite");
   const [showLeftDock, setShowLeftDock] = useState(true);
   const [showRightDock, setShowRightDock] = useState(true);
+  const [rightDockTab, setRightDockTab] = useState<"inspector" | "ai">("inspector");
+  const [pendingAiPrompt, setPendingAiPrompt] = useState<PendingAiPrompt | null>(null);
   const [showBottomDock, setShowBottomDock] = useState(true);
   const [bottomHeight, setBottomHeight] = useState(225);
 
@@ -374,6 +377,28 @@ export function App() {
     },
     [analysis, commitDocument]
   );
+
+  const handleApplyAiDocument = useCallback(
+    async (nextDoc: WorkspaceDocument, toastLabel: string) => {
+      await commitDocument(nextDoc, { pushUndo: true, markDirty: true });
+      showToast(toastLabel);
+    },
+    [commitDocument, showToast]
+  );
+
+  const toggleAiDrawer = useCallback(() => {
+    setShowRightDock((open) => {
+      if (open && rightDockTab === "ai") return false;
+      setRightDockTab("ai");
+      return true;
+    });
+  }, [rightDockTab]);
+
+  const askAi = useCallback((prompt: string) => {
+    setShowRightDock(true);
+    setRightDockTab("ai");
+    setPendingAiPrompt({ id: Date.now(), text: prompt });
+  }, []);
 
   // Commit an already-computed WorkspaceAnalysis returned from a mutating IPC command
   const applyAnalysisMutation = useCallback(
@@ -895,6 +920,11 @@ export function App() {
           window.print();
           return;
         }
+        if (code === "KeyI") {
+          e.preventDefault();
+          toggleAiDrawer();
+          return;
+        }
         if (code === "KeyE" && e.shiftKey) {
           e.preventDefault();
           void handleExportInt();
@@ -980,6 +1010,7 @@ export function App() {
     handleOpenFile,
     handleExportInt,
     handleDeleteSelected,
+    toggleAiDrawer,
     modal.kind,
     selected.kind,
   ]);
@@ -1257,7 +1288,8 @@ export function App() {
             "Вид",
             <>
               <MenuItem label="Проводник проекта (слева)" checked={showLeftDock} onClick={() => setShowLeftDock((v) => !v)} />
-              <MenuItem label="Инспектор свойств (справа)" checked={showRightDock} onClick={() => setShowRightDock((v) => !v)} />
+              <MenuItem label="Инспектор свойств (справа)" checked={showRightDock && rightDockTab === "inspector"} onClick={() => { setShowRightDock(true); setRightDockTab("inspector"); }} />
+              <MenuItem label="ИИ-ассистент Hitori AI" shortcut="Ctrl+I" checked={showRightDock && rightDockTab === "ai"} onClick={toggleAiDrawer} />
               <MenuItem label="Нижняя панель таблиц" checked={showBottomDock} onClick={() => setShowBottomDock((v) => !v)} />
               <MenuDivider />
               <MenuItem label="Разделение экрана (Split View)" checked={splitView} onClick={() => setSplitView((v) => !v)} />
@@ -1367,7 +1399,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v0.3.6 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.4.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1523,6 +1555,14 @@ export function App() {
 
         {/* Right Toolbar Controls: Split View, Docks, Theme */}
         <div className="flex items-center gap-1">
+          <button
+            className={`cad-btn ${showRightDock && rightDockTab === "ai" ? "cad-btn-primary" : ""}`}
+            disabled={!analysis}
+            onClick={toggleAiDrawer}
+            title="ИИ-ассистент Hitori AI (Ctrl+I)"
+          >
+            <Sparkles size={13} /> ИИ
+          </button>
           <button
             className={`cad-btn ${splitView ? "cad-btn-active" : ""}`}
             onClick={() => setSplitView((v) => !v)}
@@ -1744,30 +1784,80 @@ export function App() {
                     setActiveTab("grid");
                   }}
                   onApplyShift={handleApplyShift}
+                  onAskAi={askAi}
                 />
               </div>
             </>
           )}
         </div>
 
-        {/* RIGHT DOCK: Context Property Inspector + Per-HX T-Q Profile */}
+        {/* RIGHT DOCK: Context Property Inspector + Hitori AI Assistant */}
         {showRightDock && analysis && (
-          <div className="no-print w-[310px] shrink-0 h-full overflow-hidden">
-            <InspectorPanel
-              analysis={analysis}
-              selected={selected}
-              onUpdateDocument={handleUpdateDocument}
-              onUpdateExchanger={handleUpdateExchanger}
-              onRemoveExchanger={handleRemoveExchanger}
-              onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
-              onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
-              onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
-              onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
-              onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
-              onOpenStreamEditor={(streamId, initialIsHot) =>
-                setModal({ kind: "streamEditor", streamId, initialIsHot })
-              }
-            />
+          <div
+            className={`no-print shrink-0 h-full overflow-hidden flex flex-col border-l transition-all ${
+              rightDockTab === "ai" ? "w-[385px]" : "w-[310px]"
+            }`}
+            style={{ borderColor: "var(--border)", background: "var(--bg-panel)" }}
+          >
+            {/* Right Dock Mode Tabs: Inspector vs Hitori AI */}
+            <div
+              className="flex items-center border-b shrink-0 text-[11px]"
+              style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+            >
+              <button
+                type="button"
+                className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
+                style={{
+                  borderColor: rightDockTab === "inspector" ? "var(--accent)" : "transparent",
+                  color: rightDockTab === "inspector" ? "var(--text-main)" : "var(--text-secondary)",
+                  background: rightDockTab === "inspector" ? "var(--bg-panel)" : "transparent",
+                }}
+                onClick={() => setRightDockTab("inspector")}
+              >
+                <SlidersHorizontal size={12} /> Инспектор
+              </button>
+              <button
+                type="button"
+                className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
+                style={{
+                  borderColor: rightDockTab === "ai" ? "var(--accent)" : "transparent",
+                  color: rightDockTab === "ai" ? "var(--accent)" : "var(--text-secondary)",
+                  background: rightDockTab === "ai" ? "var(--bg-panel)" : "transparent",
+                }}
+                onClick={() => setRightDockTab("ai")}
+                title="Открыть ИИ-ассистент (Ctrl+I)"
+              >
+                <Sparkles size={12} /> ИИ-ассистент
+              </button>
+            </div>
+
+            <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "inspector" ? "" : "hidden"}`}>
+              <InspectorPanel
+                analysis={analysis}
+                selected={selected}
+                onUpdateDocument={handleUpdateDocument}
+                onUpdateExchanger={handleUpdateExchanger}
+                onRemoveExchanger={handleRemoveExchanger}
+                onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
+                onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
+                onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
+                onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
+                onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
+                onOpenStreamEditor={(streamId, initialIsHot) =>
+                  setModal({ kind: "streamEditor", streamId, initialIsHot })
+                }
+                onAskAi={askAi}
+              />
+            </div>
+
+            <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "ai" ? "" : "hidden"}`}>
+              <AiAssistantPanel
+                document={analysis.document}
+                pendingPrompt={pendingAiPrompt}
+                onConsumePendingPrompt={() => setPendingAiPrompt(null)}
+                onApplyDocument={handleApplyAiDocument}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -1848,7 +1938,7 @@ export function App() {
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.6</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.4.0</span>
         </div>
       </div>
 
@@ -1968,7 +2058,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.3.6 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.4.0 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -1976,12 +2066,13 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori v0.3.6</b> — современная инженерная рабочая станция пинч-анализа и синтеза
-                теплообменных сетей (HEN), обеспечивающая полный паритет с <b>HINT 2.2</b> (Universidad de
-                Valladolid) и расширенная на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
+                <b>Hitori v0.4.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                теплообменных сетей (HEN) со встроенным <b>ИИ-ассистентом Hitori AI</b>, полным паритетом с{" "}
+                <b>HINT 2.2</b> и вычислительным ядром Rust (<code>hint-core</code> + <code>hint-ai</code>).
               </p>
               <div className="grid grid-cols-2 gap-1.5 num text-[11px]">
                 {[
+                  ["Ctrl + I", "ИИ-ассистент Hitori AI (правая панель)"],
                   ["Ctrl + N", "Создать новый проект с нуля"],
                   ["Ctrl + O", "Открыть .int / .hitori.json"],
                   ["Ctrl + S / Ctrl+Shift+S", "Сохранить / Сохранить как…"],

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Calculator, DollarSign, GitFork, Pencil, Plus, Sigma, SlidersHorizontal, Trash2, Wrench } from "lucide-react";
+import { Calculator, DollarSign, GitFork, Pencil, Plus, Sigma, SlidersHorizontal, Sparkles, Trash2, Wrench } from "lucide-react";
 import { evaluateEnthalpyFormula } from "../../api/tauriBridge";
 import {
   formatIssueCode,
@@ -30,6 +30,7 @@ interface InspectorPanelProps {
   onOpenExchangerSpec: (exchangerId: number) => void;
   onOpenSplitModal: (streamId: number) => void;
   onOpenStreamEditor: (streamId: number | null, initialIsHot?: boolean) => void;
+  onAskAi?: (prompt: string) => void;
 }
 
 const BlurNumInput: React.FC<{
@@ -86,6 +87,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenExchangerSpec,
   onOpenSplitModal,
   onOpenStreamEditor,
+  onAskAi,
 }) => {
   const { document: doc, hen_eval, pinch, exchanger_profiles } = analysis;
   const uT = doc.project.temperature_scale === "Kelvin" ? "K" : "°C";
@@ -293,14 +295,30 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {res.issues.map((iss, idx) => (
                 <div
                   key={idx}
-                  className="p-1.5 rounded-xs border text-[10.5px]"
+                  className="p-1.5 rounded-xs border text-[10.5px] flex items-start justify-between gap-1.5"
                   style={{
                     background: iss.severity === "Error" ? "var(--hot-soft)" : "var(--pinch-soft)",
                     borderColor: iss.severity === "Error" ? "var(--danger)" : "var(--pinch)",
                     color: iss.severity === "Error" ? "var(--danger)" : "var(--pinch)",
                   }}
                 >
-                  <b title={iss.code}>{formatIssueCode(iss.code)}:</b> {iss.message}
+                  <div>
+                    <b title={iss.code}>{formatIssueCode(iss.code)}:</b> {iss.message}
+                  </div>
+                  {onAskAi && (
+                    <button
+                      type="button"
+                      className="cad-btn px-1.5 py-0.5 text-[9.5px] shrink-0"
+                      onClick={() =>
+                        onAskAi(
+                          `Объясни причину диагностического сообщения для ТО «${hx.name}» (${formatIssueCode(iss.code)}: ${iss.message}) и предложи оптимальный способ его устранить.`
+                        )
+                      }
+                      title="Разобрать и исправить с Hitori AI"
+                    >
+                      <Sparkles size={10} /> ИИ
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  AiConfig,
+  AiConnectionCheck,
+  AiTurnRequest,
+  AiTurnResponse,
   AnalysisSettings,
   CostCatalogResponse,
   CostCorrelationEstimate,
@@ -19,6 +23,7 @@ import type {
   PhysicalProperties,
   PlaceExchangerRequest,
   PlaceParametricExchangerRequest,
+  ProviderPresetInfo,
   ReportSections,
   RetrofitAnalysisResult,
   SampleFileInfo,
@@ -321,6 +326,20 @@ export async function generateReport(
   sections: ReportSections
 ): Promise<GeneratedReport> {
   return invoke("generate_report_cmd", { document, sections });
+}
+
+/* ==================== AI ASSISTANT IPC ==================== */
+
+export async function getAiProviderPresets(): Promise<ProviderPresetInfo[]> {
+  return invoke("ai_provider_presets_cmd");
+}
+
+export async function testAiConnection(config: AiConfig): Promise<AiConnectionCheck> {
+  return invoke("ai_test_connection_cmd", { config });
+}
+
+export async function runAiChatTurn(request: AiTurnRequest): Promise<AiTurnResponse> {
+  return invoke("ai_chat_turn_cmd", { request });
 }
 
 export async function pickOpenProjectFile(): Promise<string | null> {

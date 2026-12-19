@@ -8,6 +8,7 @@ import {
   Plus,
   Scissors,
   Snowflake,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { saveExportedText } from "../../api/tauriBridge";
@@ -40,6 +41,7 @@ interface BottomDockProps {
   onHighlightLoop: (loop: HeatLoadLoop) => void;
   onHighlightPath: (path: HeatLoadPath) => void;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
+  onAskAi?: (prompt: string) => void;
 }
 
 const InlineTextCell: React.FC<{
@@ -127,6 +129,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onHighlightLoop,
   onHighlightPath,
   onApplyShift,
+  onAskAi,
 }) => {
   const [tab, setTab] = useState<BottomTab>("streams");
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
@@ -820,23 +823,42 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               </div>
             ) : (
               hen_eval.issues.map((iss, i) => (
-                <button
+                <div
                   key={i}
-                  onClick={() => {
-                    if (iss.exchanger_id !== null) onSelect({ kind: "exchanger", id: iss.exchanger_id });
-                    else if (iss.stream_id !== null) onSelect({ kind: "stream", id: iss.stream_id });
-                  }}
-                  className="w-full text-left flex items-center gap-2 px-2 py-1 rounded-xs border text-[11.5px]"
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-xs border text-[11.5px]"
                   style={{
                     background: iss.severity === "Error" ? "var(--hot-soft)" : "var(--pinch-soft)",
                     borderColor: iss.severity === "Error" ? "var(--danger)" : "var(--pinch)",
                     color: iss.severity === "Error" ? "var(--danger)" : "var(--pinch)",
                   }}
                 >
-                  <AlertTriangle size={13} className="shrink-0" />
-                  <span className="font-bold shrink-0" title={iss.code}>[{formatIssueCode(iss.code)}]</span>
-                  <span>{iss.message}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (iss.exchanger_id !== null) onSelect({ kind: "exchanger", id: iss.exchanger_id });
+                      else if (iss.stream_id !== null) onSelect({ kind: "stream", id: iss.stream_id });
+                    }}
+                    className="flex-1 text-left flex items-center gap-2 min-w-0"
+                  >
+                    <AlertTriangle size={13} className="shrink-0" />
+                    <span className="font-bold shrink-0" title={iss.code}>[{formatIssueCode(iss.code)}]</span>
+                    <span className="truncate">{iss.message}</span>
+                  </button>
+                  {onAskAi && (
+                    <button
+                      type="button"
+                      className="cad-btn px-1.5 py-0.5 text-[10px] shrink-0"
+                      onClick={() =>
+                        onAskAi(
+                          `Разбери предупреждение/ошибку [${formatIssueCode(iss.code)}]: ${iss.message}. Объясни причину и предложи конкретное исправление в сети.`
+                        )
+                      }
+                      title="Спросить Hitori AI об этой проблеме"
+                    >
+                      <Sparkles size={10} /> Спросить ИИ
+                    </button>
+                  )}
+                </div>
               ))
             )}
           </div>
