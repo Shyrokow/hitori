@@ -83,15 +83,36 @@ impl Utility {
     }
 }
 
-/// Parallel split of a process stream into branches whose fractions sum to `1.0`.
+/// Ranged parallel split of a process stream matching HINT 2.2 `CCorrienteBifurcada` (`Dialogs 151/152`).
+///
+/// Splits a stream over `[t_from .. t_to_branches[i]]` into `fractions.len()` (>= 2) parallel branches
+/// with independent branch target temperatures, enthalpy-balanced mixing temperature `t_mix`,
+/// upstream `[T_supply .. t_from]` and downstream `[t_mix .. T_target]` unsplit main-line segments,
+/// and optional isothermal (phase-change) enthalpy splitting (`Dialog 152`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamSplit {
     pub stream_id: usize,
     /// Split fractions for each branch (`0..fractions.len()`), each > 0 and summing to 1.0.
     pub fractions: Vec<f64>,
+    /// Start temperature `T_from` where the stream bifurcates (`None` => full-stream split from `T_supply`).
+    #[serde(default)]
+    pub t_from: Option<f64>,
+    /// Independent target temperatures `T_to,i` per branch (`empty` => full-stream split to `T_target`).
+    #[serde(default)]
+    pub t_to_branches: Vec<f64>,
+    /// Enthalpy-balanced mixing temperature `T_mix` where branches rejoin (`FUN_0041dd50` / `FUN_0043d790`).
+    #[serde(default)]
+    pub t_mix: Option<f64>,
+    /// `true` for isothermal phase-change enthalpy split (`HINT Dialog 152`).
+    #[serde(default)]
+    pub is_isothermal: bool,
+    /// Optional parent branch index for nested split tracking.
+    #[serde(default)]
+    pub parent_branch: Option<usize>,
 }
 
 impl StreamSplit {
+    /// Creates a full-stream parallel split (backward-compatible default).
     pub fn new(stream_id: usize, fractions: Vec<f64>) -> Result<Self, String> {
         if fractions.len() < 2 {
             return Err("A stream split requires at least 2 branches".to_string());
@@ -108,11 +129,185 @@ impl StreamSplit {
         Ok(Self {
             stream_id,
             fractions,
+            t_from: None,
+            t_to_branches: Vec::new(),
+            t_mix: None,
+            is_isothermal: false,
+            parent_branch: None,
         })
     }
 
-    /// Calculates isothermal/enthalpic mixing temperature of parallel branch outlets
-    /// (HINT: `Streams -> Split -> Calculate temperatures`).
+    /// Creates a HINT 2.2 `Dialog 151` ranged split with `t_from`, independent branch end temperatures `t_to_branches`,
+    /// and exact enthalpy-balanced `t_mix`.
+    pub fn ranged(
+        stream: &Stream,
+        fractions: Vec<f64>,
+        t_from: f64,
+        t_to_branches: Vec<f64>,
+    ) -> Result<Self, String> {
+        if stream.is_phase_change || (stream.t_supply() - stream.t_target()).abs() < 1e-3 {
+            return Self::isothermal(stream, fractions);
+        }
+        let mut sp = Self::new(stream.id, fractions)?;
+        if t_to_branches.len() != sp.fractions.len() {
+            return Err(format!(
+                "Ожидалось {} конечных температур ветвей, получено {}",
+                sp.fractions.len(),
+                t_to_branches.len()
+            ));
+        }
+        let s_lo = stream.t_supply().min(stream.t_target());
+        let s_hi = stream.t_supply().max(stream.t_target());
+        if t_from < s_lo - 1e-3 || t_from > s_hi + 1e-3 {
+            return Err(format!(
+                "Температура начала сплита T_from={t_from:.2} вне диапазона потока [{s_lo:.2}, {s_hi:.2}]"
+            ));
+        }
+        let is_hot = stream.kind() == StreamKind::Hot;
+        for (bi, &t_to) in t_to_branches.iter().enumerate() {
+            if t_to < s_lo - 1e-3 || t_to > s_hi + 1e-3 {
+                return Err(format!(
+                    "Конечная температура ветви {} ({t_to:.2}) вне диапазона потока [{s_lo:.2}, {s_hi:.2}]",
+                    bi + 1
+                ));
+            }
+            if is_hot && t_to > t_from + 1e-3 {
+                return Err(format!(
+                    "Для горячего потока T_to ветви {} ({t_to:.2}) не может превышать T_from ({t_from:.2})",
+                    bi + 1
+                ));
+            }
+            if !is_hot && t_to < t_from - 1e-3 {
+                return Err(format!(
+                    "Для холодного потока T_to ветви {} ({t_to:.2}) не может быть ниже T_from ({t_from:.2})",
+                    bi + 1
+                ));
+            }
+        }
+        sp.t_from = Some(t_from);
+        sp.t_to_branches = t_to_branches;
+        sp.t_mix = Some(sp.compute_t_mix(stream));
+        Ok(sp)
+    }
+
+    /// Creates a HINT 2.2 `Dialog 152` isothermal phase-change enthalpy split.
+    pub fn isothermal(stream: &Stream, fractions: Vec<f64>) -> Result<Self, String> {
+        let mut sp = Self::new(stream.id, fractions)?;
+        let n = sp.fractions.len();
+        sp.t_from = Some(stream.t_supply());
+        sp.t_to_branches = vec![stream.t_target(); n];
+        sp.t_mix = Some(stream.t_target());
+        sp.is_isothermal = true;
+        Ok(sp)
+    }
+
+    /// Whether this split defines explicit sub-interval temperatures (vs legacy full-stream split).
+    pub fn is_ranged(&self) -> bool {
+        self.t_from.is_some() || !self.t_to_branches.is_empty()
+    }
+
+    /// Exact HINT 2.2 enthalpy-balanced mixing temperature (`FUN_0041dd50` / `FUN_0043d790`):
+    /// `H_mix = H(T_from) + Σ f_i · (H(T_to,i) - H(T_from))`, `T_mix = T(H_mix)`.
+    pub fn compute_t_mix(&self, stream: &Stream) -> f64 {
+        if stream.is_phase_change || self.is_isothermal {
+            return stream.t_target();
+        }
+        let t_from = self.t_from.unwrap_or_else(|| stream.t_supply());
+        let h_from = stream.enthalpy_at_temp_extrapolated(t_from);
+        let total: f64 = self.fractions.iter().sum();
+        if total <= EPS {
+            return t_from;
+        }
+        let delta_h_mix: f64 = self
+            .fractions
+            .iter()
+            .enumerate()
+            .map(|(i, &f)| {
+                let t_to = self
+                    .t_to_branches
+                    .get(i)
+                    .copied()
+                    .unwrap_or_else(|| stream.t_target());
+                (f / total) * (stream.enthalpy_at_temp_extrapolated(t_to) - h_from)
+            })
+            .sum();
+        stream.temp_at_enthalpy_extrapolated(h_from + delta_h_mix)
+    }
+
+    /// Returns `(t_from_eff, t_to_eff)` bounds for branch `b`.
+    pub fn branch_temp_bounds(&self, stream: &Stream, branch: usize) -> (f64, f64) {
+        let t_from = self.t_from.unwrap_or_else(|| stream.t_supply());
+        let t_to = self
+            .t_to_branches
+            .get(branch)
+            .copied()
+            .unwrap_or_else(|| stream.t_target());
+        (t_from, t_to)
+    }
+
+    /// Thermal duty allocated to branch `b` (kW).
+    pub fn branch_duty(&self, stream: &Stream, branch: usize) -> f64 {
+        let Some(&frac) = self.fractions.get(branch) else {
+            return 0.0;
+        };
+        if stream.is_phase_change || self.is_isothermal {
+            return stream.duty() * frac;
+        }
+        let (t_from, t_to) = self.branch_temp_bounds(stream, branch);
+        let dh = (stream.enthalpy_at_temp_extrapolated(t_to)
+            - stream.enthalpy_at_temp_extrapolated(t_from))
+        .abs();
+        dh * frac
+    }
+
+    /// Upstream main-line duty `[T_supply .. T_from]` (kW).
+    pub fn upstream_duty(&self, stream: &Stream) -> f64 {
+        if stream.is_phase_change || self.is_isothermal {
+            return 0.0;
+        }
+        let t_from = self.t_from.unwrap_or_else(|| stream.t_supply());
+        (stream.enthalpy_at_temp_extrapolated(t_from)
+            - stream.enthalpy_at_temp_extrapolated(stream.t_supply()))
+        .abs()
+    }
+
+    /// Downstream main-line duty `[T_mix .. T_target]` (kW).
+    pub fn downstream_duty(&self, stream: &Stream) -> f64 {
+        if stream.is_phase_change || self.is_isothermal {
+            return 0.0;
+        }
+        let t_mix = self.t_mix.unwrap_or_else(|| self.compute_t_mix(stream));
+        (stream.enthalpy_at_temp_extrapolated(stream.t_target())
+            - stream.enthalpy_at_temp_extrapolated(t_mix))
+        .abs()
+    }
+
+    /// Subdivides an existing branch `branch_idx` into two nested parallel sub-branches
+    /// with fractions `f_b * sub_frac` and `f_b * (1 - sub_frac)`.
+    pub fn subdivide_branch(
+        &mut self,
+        stream: &Stream,
+        branch_idx: usize,
+        sub_frac: f64,
+    ) -> Result<(), String> {
+        if branch_idx >= self.fractions.len() {
+            return Err(format!("Branch {branch_idx} out of range"));
+        }
+        if sub_frac <= 0.01 || sub_frac >= 0.99 {
+            return Err("Доля подветви должна быть в диапазоне (0.01, 0.99)".into());
+        }
+        let orig = self.fractions[branch_idx];
+        self.fractions[branch_idx] = orig * sub_frac;
+        self.fractions.insert(branch_idx + 1, orig * (1.0 - sub_frac));
+        if self.t_to_branches.len() == self.fractions.len() - 1 {
+            let t_to = self.t_to_branches[branch_idx];
+            self.t_to_branches.insert(branch_idx + 1, t_to);
+        }
+        self.t_mix = Some(self.compute_t_mix(stream));
+        Ok(())
+    }
+
+    /// Calculates linear mixing temperature of parallel branch outlets (legacy helper).
     pub fn mix_temperature(&self, branch_outlet_temps: &[f64]) -> Result<f64, String> {
         if branch_outlet_temps.len() != self.fractions.len() {
             return Err(format!(
@@ -480,13 +675,133 @@ impl HeatExchangerNetwork {
         self.utilities.len() != before
     }
 
-    pub fn set_split(&mut self, split: StreamSplit) -> Result<(), String> {
-        if self.find_stream(split.stream_id).is_none() {
-            return Err(format!("Stream {} not found", split.stream_id));
+    pub fn set_split(&mut self, mut split: StreamSplit) -> Result<(), String> {
+        let stream = self
+            .find_stream(split.stream_id)
+            .cloned()
+            .ok_or_else(|| format!("Stream {} not found", split.stream_id))?;
+        if stream.is_phase_change || (stream.t_supply() - stream.t_target()).abs() < 1e-3 {
+            split.is_isothermal = true;
+            split.t_from = Some(stream.t_supply());
+            split.t_to_branches = vec![stream.t_target(); split.fractions.len()];
+            split.t_mix = Some(stream.t_target());
+        } else if split.is_ranged() {
+            if split.t_to_branches.is_empty() {
+                split.t_to_branches = vec![stream.t_target(); split.fractions.len()];
+            }
+            split.t_mix = Some(split.compute_t_mix(&stream));
         }
         self.splits.retain(|s| s.stream_id != split.stream_id);
         self.splits.push(split);
         Ok(())
+    }
+
+    pub fn find_split(&self, stream_id: usize) -> Option<&StreamSplit> {
+        self.splits.iter().find(|s| s.stream_id == stream_id)
+    }
+
+    /// Automatically recalculates `T_from`, `T_to,i`, and enthalpy-balanced `T_mix` of a split
+    /// to snap cleanly to the heat exchangers installed on the upstream segment and parallel branches
+    /// (exact HINT 2.2 `WM_COMMAND 32859` → `FUN_0045f770` «Calculate temperatures»).
+    pub fn auto_calculate_split_temperatures(
+        &mut self,
+        stream_id: usize,
+        extra_pinches_shifted: &[f64],
+    ) -> Result<StreamSplit, String> {
+        let stream = self
+            .find_stream(stream_id)
+            .cloned()
+            .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+        let Some(split_idx) = self.splits.iter().position(|s| s.stream_id == stream_id) else {
+            return Err(format!("Поток S{stream_id} не расщеплён"));
+        };
+        if stream.is_phase_change || self.splits[split_idx].is_isothermal {
+            return Ok(self.splits[split_idx].clone());
+        }
+
+        let is_hot = stream.kind() == StreamKind::Hot;
+        let curr_t_from = self.splits[split_idx]
+            .t_from
+            .unwrap_or_else(|| stream.t_supply());
+        let curr_t_mix = self.splits[split_idx]
+            .t_mix
+            .unwrap_or_else(|| self.splits[split_idx].compute_t_mix(&stream));
+
+        // Step 1: Check upstream main-line exchangers (`branch: None`) to snap `T_from`
+        let mut upstream_outlet: Option<f64> = None;
+        for hx in &self.exchangers {
+            if !hx.is_solved {
+                continue;
+            }
+            let side = if is_hot { hx.hot } else { hx.cold };
+            if side == (ExchangerSide::ProcessStream { stream_id, branch: None }) {
+                if is_hot {
+                    // Upstream of split has inlet above `curr_t_mix` (and near `t_supply`)
+                    if hx.t_hot_in >= curr_t_from - 0.01 && hx.t_hot_out >= curr_t_mix - 0.01 {
+                        upstream_outlet = Some(match upstream_outlet {
+                            Some(prev) => prev.min(hx.t_hot_out),
+                            None => hx.t_hot_out,
+                        });
+                    }
+                } else if hx.t_cold_in <= curr_t_from + 0.01 && hx.t_cold_out <= curr_t_mix + 0.01 {
+                    upstream_outlet = Some(match upstream_outlet {
+                        Some(prev) => prev.max(hx.t_cold_out),
+                        None => hx.t_cold_out,
+                    });
+                }
+            }
+        }
+        if let Some(new_from) = upstream_outlet {
+            self.splits[split_idx].t_from = Some(new_from);
+        } else if self.splits[split_idx].t_from.is_none() {
+            self.splits[split_idx].t_from = Some(stream.t_supply());
+        }
+
+        // Step 2: Re-solve network so branch exchangers update against new T_from
+        let _ = self.solve_network(extra_pinches_shifted);
+
+        // Step 3: Snap each branch's T_to,b to the last solved exchanger on that branch
+        let n_branches = self.splits[split_idx].fractions.len();
+        if self.splits[split_idx].t_to_branches.len() != n_branches {
+            self.splits[split_idx].t_to_branches = vec![stream.t_target(); n_branches];
+        }
+        for b in 0..n_branches {
+            let mut branch_end: Option<f64> = None;
+            for hx in &self.exchangers {
+                if !hx.is_solved {
+                    continue;
+                }
+                let side = if is_hot { hx.hot } else { hx.cold };
+                if side
+                    == (ExchangerSide::ProcessStream {
+                        stream_id,
+                        branch: Some(b),
+                    })
+                {
+                    if is_hot {
+                        branch_end = Some(match branch_end {
+                            Some(prev) => prev.min(hx.t_hot_out),
+                            None => hx.t_hot_out,
+                        });
+                    } else {
+                        branch_end = Some(match branch_end {
+                            Some(prev) => prev.max(hx.t_cold_out),
+                            None => hx.t_cold_out,
+                        });
+                    }
+                }
+            }
+            if let Some(t_end) = branch_end {
+                self.splits[split_idx].t_to_branches[b] = t_end;
+            }
+        }
+
+        // Step 4: Recompute exact enthalpy-balanced T_mix and re-solve network
+        let new_mix = self.splits[split_idx].compute_t_mix(&stream);
+        self.splits[split_idx].t_mix = Some(new_mix);
+        let updated = self.splits[split_idx].clone();
+        let _ = self.solve_network(extra_pinches_shifted);
+        Ok(updated)
     }
 
     pub fn remove_split(&mut self, stream_id: usize) -> bool {
@@ -541,21 +856,52 @@ impl HeatExchangerNetwork {
         }
     }
 
-    /// Remaining unassigned duty on a process stream (or branch).
-    fn side_remaining_duty(&self, side: ExchangerSide) -> Result<f64, String> {
+    /// Total thermal duty available on a process stream or ranged split branch.
+    fn side_total_duty(&self, side: ExchangerSide) -> Result<f64, String> {
         match side {
             ExchangerSide::ProcessStream { stream_id, branch } => {
                 let s = self
                     .find_stream(stream_id)
                     .ok_or_else(|| format!("Stream {stream_id} not found"))?;
-                let frac = self.branch_fraction(stream_id, branch)?;
+                match branch {
+                    Some(b) => {
+                        let sp = self
+                            .find_split(stream_id)
+                            .ok_or_else(|| format!("Stream {stream_id} is not split"))?;
+                        if b >= sp.fractions.len() {
+                            return Err(format!("Branch {b} out of range for stream {stream_id}"));
+                        }
+                        Ok(sp.branch_duty(s, b))
+                    }
+                    None => {
+                        if let Some(sp) = self.find_split(stream_id)
+                            && sp.is_ranged()
+                        {
+                            let main_duty = sp.upstream_duty(s) + sp.downstream_duty(s);
+                            if main_duty > EPS {
+                                return Ok(main_duty);
+                            }
+                        }
+                        Ok(s.duty())
+                    }
+                }
+            }
+            ExchangerSide::Utility { .. } => Ok(f64::INFINITY),
+        }
+    }
+
+    /// Remaining unassigned duty on a process stream (or ranged branch).
+    fn side_remaining_duty(&self, side: ExchangerSide) -> Result<f64, String> {
+        match side {
+            ExchangerSide::ProcessStream { .. } => {
+                let total = self.side_total_duty(side)?;
                 let used: f64 = self
                     .exchangers
                     .iter()
                     .filter(|e| e.hot == side || e.cold == side)
                     .map(|e| e.duty)
                     .sum();
-                Ok((s.duty() * frac - used).max(0.0))
+                Ok((total - used).max(0.0))
             }
             ExchangerSide::Utility { .. } => Ok(f64::INFINITY),
         }
@@ -664,10 +1010,17 @@ impl HeatExchangerNetwork {
 
     fn default_outlet_temp(&self, side: ExchangerSide) -> Result<f64, String> {
         match side {
-            ExchangerSide::ProcessStream { stream_id, .. } => self
-                .find_stream(stream_id)
-                .map(|s| s.t_target())
-                .ok_or_else(|| format!("Stream {stream_id} not found")),
+            ExchangerSide::ProcessStream { stream_id, branch } => {
+                let s = self
+                    .find_stream(stream_id)
+                    .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+                if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
+                    && sp.is_ranged()
+                {
+                    return Ok(sp.branch_temp_bounds(s, b).1);
+                }
+                Ok(s.t_target())
+            }
             ExchangerSide::Utility { utility_id } => self
                 .find_utility(utility_id)
                 .map(|u| u.t_target)
@@ -934,17 +1287,13 @@ impl HeatExchangerNetwork {
                         q_hot.or(q_cold)
                     }
                     ExchangerSpecMode::ExhaustCold => {
-                        if let ExchangerSide::ProcessStream { stream_id, branch } = hx_snapshot.cold
-                        {
+                        if matches!(hx_snapshot.cold, ExchangerSide::ProcessStream { .. }) {
                             let all_others_solved =
                                 self.exchangers.iter().enumerate().all(|(j, other)| {
                                     j == i || other.cold != hx_snapshot.cold || solved[j]
                                 });
                             if all_others_solved {
-                                if let (Some(s), Ok(frac)) = (
-                                    self.find_stream(stream_id),
-                                    self.branch_fraction(stream_id, branch),
-                                ) {
+                                if let Ok(total_duty) = self.side_total_duty(hx_snapshot.cold) {
                                     let used: f64 = self
                                         .exchangers
                                         .iter()
@@ -954,7 +1303,7 @@ impl HeatExchangerNetwork {
                                         })
                                         .map(|(_, other)| other.duty)
                                         .sum();
-                                    Some((s.duty() * frac - used).max(0.0))
+                                    Some((total_duty - used).max(0.0))
                                 } else {
                                     None
                                 }
@@ -966,17 +1315,13 @@ impl HeatExchangerNetwork {
                         }
                     }
                     ExchangerSpecMode::ExhaustHot => {
-                        if let ExchangerSide::ProcessStream { stream_id, branch } = hx_snapshot.hot
-                        {
+                        if matches!(hx_snapshot.hot, ExchangerSide::ProcessStream { .. }) {
                             let all_others_solved =
                                 self.exchangers.iter().enumerate().all(|(j, other)| {
                                     j == i || other.hot != hx_snapshot.hot || solved[j]
                                 });
                             if all_others_solved {
-                                if let (Some(s), Ok(frac)) = (
-                                    self.find_stream(stream_id),
-                                    self.branch_fraction(stream_id, branch),
-                                ) {
+                                if let Ok(total_duty) = self.side_total_duty(hx_snapshot.hot) {
                                     let used: f64 = self
                                         .exchangers
                                         .iter()
@@ -986,7 +1331,7 @@ impl HeatExchangerNetwork {
                                         })
                                         .map(|(_, other)| other.duty)
                                         .sum();
-                                    Some((s.duty() * frac - used).max(0.0))
+                                    Some((total_duty - used).max(0.0))
                                 } else {
                                     None
                                 }
@@ -1378,10 +1723,17 @@ impl HeatExchangerNetwork {
 
     fn default_inlet_temp(&self, side: ExchangerSide) -> Result<f64, String> {
         match side {
-            ExchangerSide::ProcessStream { stream_id, .. } => self
-                .find_stream(stream_id)
-                .map(|s| s.t_supply())
-                .ok_or_else(|| format!("Stream {stream_id} not found")),
+            ExchangerSide::ProcessStream { stream_id, branch } => {
+                let s = self
+                    .find_stream(stream_id)
+                    .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+                if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
+                    && sp.is_ranged()
+                {
+                    return Ok(sp.branch_temp_bounds(s, b).0);
+                }
+                Ok(s.t_supply())
+            }
             ExchangerSide::Utility { utility_id } => self
                 .find_utility(utility_id)
                 .map(|u| u.t_supply)
@@ -1514,7 +1866,7 @@ impl HeatExchangerNetwork {
             }
 
             // 1. Validate stream/utility polarity & Rule #4: temperature bounds [T_min - 0.001, T_max + 0.001]
-            if let ExchangerSide::ProcessStream { stream_id, .. } = hx.hot
+            if let ExchangerSide::ProcessStream { stream_id, branch } = hx.hot
                 && let Some(s) = self.find_stream(stream_id)
             {
                 if s.kind() != StreamKind::Hot {
@@ -1526,8 +1878,15 @@ impl HeatExchangerNetwork {
                         message: format!("Stream {stream_id} is Cold, cannot be on the hot side"),
                     });
                 } else if hx.is_solved {
-                    let s_lo = s.t_supply().min(s.t_target());
-                    let s_hi = s.t_supply().max(s.t_target());
+                    let (b_start, b_end) = if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
+                        && sp.is_ranged()
+                    {
+                        sp.branch_temp_bounds(s, b)
+                    } else {
+                        (s.t_supply(), s.t_target())
+                    };
+                    let s_lo = b_start.min(b_end);
+                    let s_hi = b_start.max(b_end);
                     let out_of_bounds = hx.t_hot_in < s_lo - 1e-3
                         || hx.t_hot_in > s_hi + 1e-3
                         || hx.t_hot_out < s_lo - 1e-3
@@ -1540,14 +1899,14 @@ impl HeatExchangerNetwork {
                             stream_id: Some(stream_id),
                             code: "TEMP_OUT_OF_RANGE".to_string(),
                             message: format!(
-                                "Температуры ТО #{} на горячем потоке S{} ({:.2} → {:.2}) выходят за диапазон потока [{:.2}, {:.2}]",
+                                "Температуры ТО #{} на горячем потоке S{} ({:.2} → {:.2}) выходят за диапазон [{:.2}, {:.2}]",
                                 hx.id, stream_id, hx.t_hot_in, hx.t_hot_out, s_lo, s_hi
                             ),
                         });
                     }
                 }
             }
-            if let ExchangerSide::ProcessStream { stream_id, .. } = hx.cold
+            if let ExchangerSide::ProcessStream { stream_id, branch } = hx.cold
                 && let Some(s) = self.find_stream(stream_id)
             {
                 if s.kind() != StreamKind::Cold {
@@ -1559,8 +1918,15 @@ impl HeatExchangerNetwork {
                         message: format!("Stream {stream_id} is Hot, cannot be on the cold side"),
                     });
                 } else if hx.is_solved {
-                    let s_lo = s.t_supply().min(s.t_target());
-                    let s_hi = s.t_supply().max(s.t_target());
+                    let (b_start, b_end) = if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
+                        && sp.is_ranged()
+                    {
+                        sp.branch_temp_bounds(s, b)
+                    } else {
+                        (s.t_supply(), s.t_target())
+                    };
+                    let s_lo = b_start.min(b_end);
+                    let s_hi = b_start.max(b_end);
                     let out_of_bounds = hx.t_cold_in < s_lo - 1e-3
                         || hx.t_cold_in > s_hi + 1e-3
                         || hx.t_cold_out < s_lo - 1e-3
@@ -1573,7 +1939,7 @@ impl HeatExchangerNetwork {
                             stream_id: Some(stream_id),
                             code: "TEMP_OUT_OF_RANGE".to_string(),
                             message: format!(
-                                "Температуры ТО #{} на холодном потоке S{} ({:.2} → {:.2}) выходят за диапазон потока [{:.2}, {:.2}]",
+                                "Температуры ТО #{} на холодном потоке S{} ({:.2} → {:.2}) выходят за диапазон [{:.2}, {:.2}]",
                                 hx.id, stream_id, hx.t_cold_in, hx.t_cold_out, s_lo, s_hi
                             ),
                         });
@@ -2670,5 +3036,111 @@ mod tests {
             .unwrap();
         assert_eq!(issues.len(), 2);
         assert!(issues.iter().all(|i| i.code == "INDETERMINATE_SPEC"));
+    }
+
+    #[test]
+    fn ranged_4_segment_split_enthalpy_tmix_and_auto_calculate_temperatures() {
+        // Non-linear hot stream H1: 200 -> 140 (CP=2, -120 kW), 140 -> 60 (CP=4, -320 kW) => total -440 kW
+        let h1 = Stream::piecewise(
+            1,
+            "H1-NL",
+            vec![
+                TempEnthalpyPoint { temperature: 200.0, enthalpy: 0.0 },
+                TempEnthalpyPoint { temperature: 140.0, enthalpy: -120.0 },
+                TempEnthalpyPoint { temperature: 60.0, enthalpy: -440.0 },
+            ],
+        );
+        // Cold stream C1: 30 -> 180, CP=3 (Q=450)
+        let c1 = Stream::linear(2, "C1", 30.0, 180.0, 450.0);
+
+        // Split H1 from T_from = 160°C with branch 0 (40%) -> 120°C and branch 1 (60%) -> 80°C
+        // H(160) = -80; H(120) = -120 - 20*4 = -200; H(80) = -120 - 60*4 = -360
+        // H_mix = -80 + 0.4*(-200 - -80) + 0.6*(-360 - -80) = -80 - 48 - 168 = -296
+        // Since -296 is in [-120, -440] with CP=4: T_mix = 140 - (-120 - -296)/4 = 140 - 44 = 96.0°C!
+        let mut sp = StreamSplit::ranged(&h1, vec![0.4, 0.6], 160.0, vec![120.0, 80.0]).unwrap();
+        assert!((sp.t_mix.unwrap() - 96.0).abs() < 1e-6, "got {:?}", sp.t_mix);
+        assert!((sp.upstream_duty(&h1) - 80.0).abs() < 1e-6);
+        assert!((sp.branch_duty(&h1, 0) - 48.0).abs() < 1e-6);
+        assert!((sp.branch_duty(&h1, 1) - 168.0).abs() < 1e-6);
+        assert!((sp.downstream_duty(&h1) - 144.0).abs() < 1e-6);
+        // Total conservation across all 4 segments: 80 + 48 + 168 + 144 = 440 kW!
+        let total = sp.upstream_duty(&h1)
+            + sp.branch_duty(&h1, 0)
+            + sp.branch_duty(&h1, 1)
+            + sp.downstream_duty(&h1);
+        assert!((total - 440.0).abs() < 1e-6);
+
+        // Nested subdivision of branch 1 into 50%/50% (3 branches: 0.4, 0.3, 0.3) preserves T_mix
+        sp.subdivide_branch(&h1, 1, 0.5).unwrap();
+        assert_eq!(sp.fractions.len(), 3);
+        assert!((sp.t_mix.unwrap() - 96.0).abs() < 1e-6);
+
+        // Test auto_calculate_split_temperatures (FUN_0045f770) on a linear stream
+        let h_lin = Stream::linear(1, "H1", 200.0, 60.0, -280.0); // CP=2
+        let mut hen = HeatExchangerNetwork::new(vec![h_lin.clone(), c1], 10.0);
+        let init_sp = StreamSplit::ranged(&h_lin, vec![0.5, 0.5], 180.0, vec![100.0, 100.0]).unwrap();
+        hen.set_split(init_sp).unwrap();
+
+        // Upstream HX cools H1 from 200 -> 170 (60 kW)
+        hen.add_exchanger_explicit(
+            "Up",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+            ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+            60.0,
+            200.0,
+            170.0,
+            140.0,
+            160.0,
+            0,
+        )
+        .unwrap();
+        // Branch 0 (CP=1): parametric 50 kW starting from StreamBoundary (T_from) -> cools by 50K
+        hen.add_parametric_exchanger(
+            "Br0",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: Some(0) },
+            ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+            ParametricExchangerSpec {
+                mode: ExchangerSpecMode::UserEnthalpy,
+                user_duty: 50.0,
+                t_hot_in: TempEndpointSpec::StreamBoundary,
+                t_hot_out: TempEndpointSpec::Calculated,
+                t_cold_in: TempEndpointSpec::UserValue(90.0),
+                t_cold_out: TempEndpointSpec::Calculated,
+            },
+            0,
+            &[],
+        )
+        .unwrap();
+        // Branch 1 (CP=1): parametric 70 kW starting from StreamBoundary (T_from) -> cools by 70K
+        hen.add_parametric_exchanger(
+            "Br1",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: Some(1) },
+            ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+            ParametricExchangerSpec {
+                mode: ExchangerSpecMode::UserEnthalpy,
+                user_duty: 70.0,
+                t_hot_in: TempEndpointSpec::StreamBoundary,
+                t_hot_out: TempEndpointSpec::Calculated,
+                t_cold_in: TempEndpointSpec::UserValue(60.0),
+                t_cold_out: TempEndpointSpec::Calculated,
+            },
+            0,
+            &[],
+        )
+        .unwrap();
+
+        // Auto-calculate: T_from snaps to 170 -> Br0 cools 170->120, Br1 cools 170->100 -> T_mix = 110!
+        let snapped = hen.auto_calculate_split_temperatures(1, &[]).unwrap();
+        assert!((snapped.t_from.unwrap() - 170.0).abs() < 1e-6);
+        assert!((snapped.t_to_branches[0] - 120.0).abs() < 1e-6);
+        assert!((snapped.t_to_branches[1] - 100.0).abs() < 1e-6);
+        assert!((snapped.t_mix.unwrap() - 110.0).abs() < 1e-6);
+
+        // Isothermal split (Dialog 152)
+        let iso = Stream::linear(3, "Cond", 100.0, 100.0, -500.0);
+        let sp_iso = StreamSplit::isothermal(&iso, vec![0.3, 0.7]).unwrap();
+        assert!(sp_iso.is_isothermal);
+        assert!((sp_iso.branch_duty(&iso, 0) - 150.0).abs() < 1e-6);
+        assert!((sp_iso.branch_duty(&iso, 1) - 350.0).abs() < 1e-6);
     }
 }
