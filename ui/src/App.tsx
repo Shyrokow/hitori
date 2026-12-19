@@ -1681,7 +1681,7 @@ export function App() {
     }
     return (
       <>
-        <MenuItem label="О программе Hitori v0.5.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+        <MenuItem label="О программе Hitori v0.5.1 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
       </>
     );
   };
@@ -2839,7 +2839,7 @@ export function App() {
             </span>
           )}
           <span className="num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-            Hitori v0.5.0
+            Hitori v0.5.1
           </span>
         </div>
       </footer>
@@ -2970,7 +2970,7 @@ export function App() {
               style={{ borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-2">
-                <BookOpen size={14} style={{ color: "var(--accent)" }} /> О программе Hitori v0.5.0 — Горячие клавиши
+                <BookOpen size={14} style={{ color: "var(--accent)" }} /> О программе Hitori v0.5.1 — Горячие клавиши
               </span>
               <button className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={() => setModal({ kind: "none" })}>
                 <X size={14} />
@@ -2978,7 +2978,7 @@ export function App() {
             </div>
             <div className="p-4 space-y-3.5 text-[11.5px]">
               <p className="leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                <b style={{ color: "var(--text-main)" }}>Hitori v0.5.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b style={{ color: "var(--text-main)" }}>Hitori v0.5.1</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN) со встроенным <b style={{ color: "var(--text-main)" }}>ИИ-ассистентом Hitori AI</b>, полным паритетом с{" "}
                 <b style={{ color: "var(--text-main)" }}>HINT 2.2</b> и вычислительным ядром Rust (<code>hint-core</code> + <code>hint-ai</code>).
               </p>
