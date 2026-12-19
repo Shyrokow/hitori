@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::cost_catalog::{estimate_cost_correlation_by_spec, CostCorrelationSpec};
 use crate::document::AnnualizationMode;
 use crate::model::{CostCorrelation, Stream, StreamKind, TempEnthalpyPoint};
 use crate::pinch::{analyze_pinch, PinchResult};
@@ -157,7 +158,7 @@ pub enum ExchangerKind {
     Invalid,
 }
 
-/// Specification used when interactively placing a heat exchanger (mirrors HINT `Specifications`).
+/// Specification used when interactively placing a heat exchanger (legacy quick placement).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum ExchangerSpec {
     /// Explicit heat load `Q` (kW).
@@ -168,6 +169,54 @@ pub enum ExchangerSpec {
     ColdOutletTemp(f64),
     /// Tick-off rule: assign maximum duty that completes whichever side runs out first.
     TickOff,
+}
+
+/// Parametric specification mode matching HINT 2.2 `Dialog 138` (`id=1069`, `+0x48`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExchangerSpecMode {
+    /// Mode `0`: `User supplied enthalpy` — user specifies duty `Q` + 1 temperature per process stream side.
+    #[default]
+    UserEnthalpy,
+    /// Mode `1`: `User supplied temperatures` — user specifies 3 temperatures (2 on one stream + 1 on other, or 2 for utility HX); `Q` is computed.
+    UserTemperatures,
+    /// Mode `2`: `Enthalpy to complete cold stream` — takes remaining duty of the cold stream after all other HXs on it.
+    ExhaustCold,
+    /// Mode `3`: `Enthalpy to complete hot stream` — takes remaining duty of the hot stream after all other HXs on it.
+    ExhaustHot,
+}
+
+/// Endpoint temperature specification rule matching HINT 2.2 `Dialog 138` codes `0..4`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum TempEndpointSpec {
+    /// Code `0`: Computed from enthalpy balance `H(T) ± Q -> T(H)`.
+    #[default]
+    Calculated,
+    /// Code `1`: Stream boundary (`T_supply` for inlets, `T_target` for outlets).
+    StreamBoundary,
+    /// Code `2`: Explicit numeric temperature entered by the user.
+    UserValue(f64),
+    /// Code `3`: Pinch temperature by index (`0` = primary process pinch, `1..` = additional/utility pinches).
+    Pinch(usize),
+    /// Code `4`: Equal to the adjacent endpoint of another heat exchanger (`exchanger_id`).
+    /// (`HotIn` reads `other.t_hot_out`, `HotOut` reads `other.t_hot_in`,
+    ///  `ColdIn` reads `other.t_cold_out`, `ColdOut` reads `other.t_cold_in`).
+    LinkedExchanger(usize),
+}
+
+/// Full parametric specification stored on a `HeatExchanger` and solved iteratively by `solve_network()` (`FUN_00454320`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ParametricExchangerSpec {
+    pub mode: ExchangerSpecMode,
+    /// User-supplied duty `Q` (kW) used in `ExchangerSpecMode::UserEnthalpy`.
+    pub user_duty: f64,
+    pub t_hot_in: TempEndpointSpec,
+    pub t_hot_out: TempEndpointSpec,
+    pub t_cold_in: TempEndpointSpec,
+    pub t_cold_out: TempEndpointSpec,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// A placed heat exchanger unit in the network.
@@ -185,8 +234,17 @@ pub struct HeatExchanger {
     pub t_cold_out: f64,
     /// Number of 1-2 shells in series (`0` = pure countercurrent `F_T = 1.0`, `>= 1` = Bowman-Mueller-Nagle `F_T`).
     pub shells: u32,
-    /// Optional explicit capital cost override (falls back to stream/utility/project correlation).
+    /// Optional explicit capital cost override (falls back to `cost_spec`, stream/utility, or project correlation).
     pub cost_override: Option<CostCorrelation>,
+    /// Optional HINT 2.2 parametric specification solved dynamically by `solve_network()`.
+    #[serde(default)]
+    pub spec: Option<ParametricExchangerSpec>,
+    /// Optional HINT 2.2 equipment/material/pressure/CEPCI cost indices (enables area-dependent `F_M,eff`).
+    #[serde(default)]
+    pub cost_spec: Option<CostCorrelationSpec>,
+    /// Whether the network solver successfully resolved this exchanger (`false` => indeterminate spec).
+    #[serde(default = "default_true")]
+    pub is_solved: bool,
 }
 
 impl HeatExchanger {
@@ -537,8 +595,474 @@ impl HeatExchangerNetwork {
             t_cold_out,
             shells,
             cost_override: None,
+            spec: None,
+            cost_spec: None,
+            is_solved: true,
         });
         Ok(id)
+    }
+
+    /// Inserts an already-constructed `HeatExchanger` preserving its `id`, `spec`, `cost_spec`, and `is_solved`.
+    pub fn load_exchanger_raw(&mut self, hx: HeatExchanger) {
+        self.next_exchanger_id = self.next_exchanger_id.max(hx.id + 1);
+        self.exchangers.push(hx);
+    }
+
+    /// Adds a parametric heat exchanger (`Dialog 138` style) and immediately runs the 500-pass network solver.
+    pub fn add_parametric_exchanger(
+        &mut self,
+        name: impl Into<String>,
+        hot: ExchangerSide,
+        cold: ExchangerSide,
+        spec: ParametricExchangerSpec,
+        shells: u32,
+        extra_pinches_shifted: &[f64],
+    ) -> Result<(usize, Vec<HenIssue>), String> {
+        self.validate_side_exists(hot, true)?;
+        self.validate_side_exists(cold, false)?;
+        if matches!(
+            (hot, cold),
+            (ExchangerSide::Utility { .. }, ExchangerSide::Utility { .. })
+        ) {
+            return Err("Нельзя соединить две утилиты напрямую".into());
+        }
+        if spec.mode == ExchangerSpecMode::ExhaustCold && matches!(cold, ExchangerSide::Utility { .. })
+        {
+            return Err(
+                "Режим «Завершить холодный поток» недоступен, если холодная сторона — утилита"
+                    .into(),
+            );
+        }
+        if spec.mode == ExchangerSpecMode::ExhaustHot && matches!(hot, ExchangerSide::Utility { .. })
+        {
+            return Err(
+                "Режим «Завершить горячий поток» недоступен, если горячая сторона — утилита".into(),
+            );
+        }
+
+        let id = self.next_exchanger_id;
+        self.next_exchanger_id += 1;
+        self.exchangers.push(HeatExchanger {
+            id,
+            name: name.into(),
+            hot,
+            cold,
+            duty: spec.user_duty.max(0.0),
+            t_hot_in: self.default_inlet_temp(hot).unwrap_or(0.0),
+            t_hot_out: self.default_outlet_temp(hot).unwrap_or(0.0),
+            t_cold_in: self.default_inlet_temp(cold).unwrap_or(0.0),
+            t_cold_out: self.default_outlet_temp(cold).unwrap_or(0.0),
+            shells,
+            cost_override: None,
+            spec: Some(spec),
+            cost_spec: None,
+            is_solved: false,
+        });
+        let issues = self.solve_network(extra_pinches_shifted);
+        Ok((id, issues))
+    }
+
+    fn default_outlet_temp(&self, side: ExchangerSide) -> Result<f64, String> {
+        match side {
+            ExchangerSide::ProcessStream { stream_id, .. } => self
+                .find_stream(stream_id)
+                .map(|s| s.t_target())
+                .ok_or_else(|| format!("Stream {stream_id} not found")),
+            ExchangerSide::Utility { utility_id } => self
+                .find_utility(utility_id)
+                .map(|u| u.t_target)
+                .ok_or_else(|| format!("Utility {utility_id} not found")),
+        }
+    }
+
+    fn side_pinch_temp(&self, side: ExchangerSide, pinch_shifted: f64, is_hot: bool) -> f64 {
+        let shift = match side {
+            ExchangerSide::ProcessStream { stream_id, .. } => self
+                .find_stream(stream_id)
+                .map(|s| s.effective_shift(self.dt_min))
+                .unwrap_or(self.dt_min / 2.0),
+            ExchangerSide::Utility { .. } => self.dt_min / 2.0,
+        };
+        if is_hot {
+            pinch_shifted + shift
+        } else {
+            pinch_shifted - shift
+        }
+    }
+
+    fn side_duty_from_temps(&self, side: ExchangerSide, t_in: f64, t_out: f64) -> Option<f64> {
+        match side {
+            ExchangerSide::Utility { .. } => None,
+            ExchangerSide::ProcessStream { stream_id, branch } => {
+                let s = self.find_stream(stream_id)?;
+                if s.is_phase_change || (s.t_supply() - s.t_target()).abs() < 1e-3 {
+                    return None;
+                }
+                let frac = self.branch_fraction(stream_id, branch).ok()?;
+                let h_in = s.enthalpy_at_temp_extrapolated(t_in);
+                let h_out = s.enthalpy_at_temp_extrapolated(t_out);
+                Some((h_out - h_in).abs() * frac)
+            }
+        }
+    }
+
+    fn side_other_temp(
+        &self,
+        side: ExchangerSide,
+        t_known: f64,
+        duty: f64,
+        know_inlet: bool,
+        is_hot: bool,
+    ) -> Option<f64> {
+        match side {
+            ExchangerSide::Utility { utility_id } => {
+                let u = self.find_utility(utility_id)?;
+                Some(if know_inlet { u.t_target } else { u.t_supply })
+            }
+            ExchangerSide::ProcessStream { stream_id, branch } => {
+                let s = self.find_stream(stream_id)?;
+                if s.is_phase_change || (s.t_supply() - s.t_target()).abs() < 1e-3 {
+                    return Some(t_known);
+                }
+                let frac = self.branch_fraction(stream_id, branch).ok()?;
+                if frac <= EPS {
+                    return None;
+                }
+                let dq_full = duty / frac;
+                let h_known = s.enthalpy_at_temp_extrapolated(t_known);
+                let h_other = match (is_hot, know_inlet) {
+                    (true, true) => h_known - dq_full,   // hot inlet -> hot outlet (H drops)
+                    (true, false) => h_known + dq_full,  // hot outlet -> hot inlet (H rises)
+                    (false, true) => h_known + dq_full,  // cold inlet -> cold outlet (H rises)
+                    (false, false) => h_known - dq_full, // cold outlet -> cold inlet (H drops)
+                };
+                Some(s.temp_at_enthalpy_extrapolated(h_other))
+            }
+        }
+    }
+
+    /// Direct resolution of an endpoint without following links (used for HINT partial decoupling `FUN_00425870..930`).
+    fn resolve_endpoint_direct(
+        &self,
+        side: ExchangerSide,
+        spec: TempEndpointSpec,
+        is_hot: bool,
+        is_inlet: bool,
+        pinches_shifted: &[f64],
+    ) -> Option<f64> {
+        if let ExchangerSide::Utility { utility_id } = side {
+            let u = self.find_utility(utility_id)?;
+            return Some(if is_inlet { u.t_supply } else { u.t_target });
+        }
+        match spec {
+            TempEndpointSpec::Calculated => None,
+            TempEndpointSpec::StreamBoundary => {
+                if is_inlet {
+                    self.default_inlet_temp(side).ok()
+                } else {
+                    self.default_outlet_temp(side).ok()
+                }
+            }
+            TempEndpointSpec::UserValue(v) if v.is_finite() => Some(v),
+            TempEndpointSpec::UserValue(_) => None,
+            TempEndpointSpec::Pinch(idx) => {
+                let p = pinches_shifted.get(idx).or_else(|| pinches_shifted.first())?;
+                Some(self.side_pinch_temp(side, *p, is_hot))
+            }
+            TempEndpointSpec::LinkedExchanger(_) => None,
+        }
+    }
+
+    /// Resolves one endpoint of exchanger `hx_idx`, including `LinkedExchanger` with HINT partial decoupling.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_endpoint(
+        &self,
+        hx_idx: usize,
+        side: ExchangerSide,
+        spec: TempEndpointSpec,
+        is_hot: bool,
+        is_inlet: bool,
+        pinches_shifted: &[f64],
+        solved: &[bool],
+    ) -> Option<f64> {
+        if let Some(direct) =
+            self.resolve_endpoint_direct(side, spec, is_hot, is_inlet, pinches_shifted)
+        {
+            return Some(direct);
+        }
+        if let TempEndpointSpec::LinkedExchanger(target_id) = spec {
+            let other_idx = self.exchangers.iter().position(|e| e.id == target_id)?;
+            if other_idx == hx_idx {
+                return None;
+            }
+            let other = &self.exchangers[other_idx];
+            if solved[other_idx] {
+                return Some(match (is_hot, is_inlet) {
+                    (true, true) => other.t_hot_out,
+                    (true, false) => other.t_hot_in,
+                    (false, true) => other.t_cold_out,
+                    (false, false) => other.t_cold_in,
+                });
+            }
+            // Partial decoupling (HINT FUN_00425870/8b0/8f0/930):
+            // even before `other` is fully solved, if its opposite endpoint is directly fixed, use it!
+            if let Some(other_spec) = other.spec {
+                let (other_side, opp_spec, opp_is_inlet) = match (is_hot, is_inlet) {
+                    (true, true) => (other.hot, other_spec.t_hot_out, false),
+                    (true, false) => (other.hot, other_spec.t_hot_in, true),
+                    (false, true) => (other.cold, other_spec.t_cold_out, false),
+                    (false, false) => (other.cold, other_spec.t_cold_in, true),
+                };
+                return self.resolve_endpoint_direct(
+                    other_side,
+                    opp_spec,
+                    is_hot,
+                    opp_is_inlet,
+                    pinches_shifted,
+                );
+            }
+        }
+        None
+    }
+
+    /// Iterative topological network solver matching HINT 2.2 `CProyectoCascada::SolveNetwork` (`FUN_00454320`, up to 500 passes).
+    ///
+    /// Recomputes `duty`, `t_hot_in`, `t_hot_out`, `t_cold_in`, `t_cold_out` for every exchanger
+    /// carrying a `ParametricExchangerSpec`. Explicit exchangers (`spec == None`) remain fixed and act as anchors.
+    pub fn solve_network(&mut self, extra_pinches_shifted: &[f64]) -> Vec<HenIssue> {
+        let pinch = analyze_pinch(&self.streams, self.dt_min);
+        let mut pinches_shifted: Vec<f64> = pinch.pinch_temperatures_shifted.clone();
+        for &up in extra_pinches_shifted {
+            if !pinches_shifted.iter().any(|&p| (p - up).abs() < 1e-3) {
+                pinches_shifted.push(up);
+            }
+        }
+
+        let n = self.exchangers.len();
+        let mut solved = vec![false; n];
+        for (i, hx) in self.exchangers.iter_mut().enumerate() {
+            if hx.spec.is_none() {
+                solved[i] = true;
+                hx.is_solved = true;
+            } else {
+                hx.is_solved = false;
+            }
+        }
+
+        for _pass in 0..500 {
+            let mut progress = false;
+
+            for i in 0..n {
+                if solved[i] {
+                    continue;
+                }
+                let hx_snapshot = self.exchangers[i].clone();
+                let Some(spec) = hx_snapshot.spec else {
+                    solved[i] = true;
+                    continue;
+                };
+
+                let mut th_in = self.resolve_endpoint(
+                    i,
+                    hx_snapshot.hot,
+                    spec.t_hot_in,
+                    true,
+                    true,
+                    &pinches_shifted,
+                    &solved,
+                );
+                let mut th_out = self.resolve_endpoint(
+                    i,
+                    hx_snapshot.hot,
+                    spec.t_hot_out,
+                    true,
+                    false,
+                    &pinches_shifted,
+                    &solved,
+                );
+                let mut tc_in = self.resolve_endpoint(
+                    i,
+                    hx_snapshot.cold,
+                    spec.t_cold_in,
+                    false,
+                    true,
+                    &pinches_shifted,
+                    &solved,
+                );
+                let mut tc_out = self.resolve_endpoint(
+                    i,
+                    hx_snapshot.cold,
+                    spec.t_cold_out,
+                    false,
+                    false,
+                    &pinches_shifted,
+                    &solved,
+                );
+
+                let hot_is_util = matches!(hx_snapshot.hot, ExchangerSide::Utility { .. });
+                let cold_is_util = matches!(hx_snapshot.cold, ExchangerSide::Utility { .. });
+
+                let solved_duty: Option<f64> = match spec.mode {
+                    ExchangerSpecMode::UserEnthalpy => {
+                        if spec.user_duty.is_finite() && spec.user_duty >= 0.0 {
+                            Some(spec.user_duty)
+                        } else {
+                            None
+                        }
+                    }
+                    ExchangerSpecMode::UserTemperatures => {
+                        let q_hot = if !hot_is_util {
+                            match (th_in, th_out) {
+                                (Some(ti), Some(to)) => {
+                                    self.side_duty_from_temps(hx_snapshot.hot, ti, to)
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        let q_cold = if !cold_is_util {
+                            match (tc_in, tc_out) {
+                                (Some(ti), Some(to)) => {
+                                    self.side_duty_from_temps(hx_snapshot.cold, ti, to)
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        q_hot.or(q_cold)
+                    }
+                    ExchangerSpecMode::ExhaustCold => {
+                        if let ExchangerSide::ProcessStream { stream_id, branch } = hx_snapshot.cold
+                        {
+                            let all_others_solved =
+                                self.exchangers.iter().enumerate().all(|(j, other)| {
+                                    j == i || other.cold != hx_snapshot.cold || solved[j]
+                                });
+                            if all_others_solved {
+                                if let (Some(s), Ok(frac)) = (
+                                    self.find_stream(stream_id),
+                                    self.branch_fraction(stream_id, branch),
+                                ) {
+                                    let used: f64 = self
+                                        .exchangers
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(j, other)| {
+                                            *j != i && other.cold == hx_snapshot.cold
+                                        })
+                                        .map(|(_, other)| other.duty)
+                                        .sum();
+                                    Some((s.duty() * frac - used).max(0.0))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    ExchangerSpecMode::ExhaustHot => {
+                        if let ExchangerSide::ProcessStream { stream_id, branch } = hx_snapshot.hot
+                        {
+                            let all_others_solved =
+                                self.exchangers.iter().enumerate().all(|(j, other)| {
+                                    j == i || other.hot != hx_snapshot.hot || solved[j]
+                                });
+                            if all_others_solved {
+                                if let (Some(s), Ok(frac)) = (
+                                    self.find_stream(stream_id),
+                                    self.branch_fraction(stream_id, branch),
+                                ) {
+                                    let used: f64 = self
+                                        .exchangers
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(j, other)| {
+                                            *j != i && other.hot == hx_snapshot.hot
+                                        })
+                                        .map(|(_, other)| other.duty)
+                                        .sum();
+                                    Some((s.duty() * frac - used).max(0.0))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                };
+
+                let Some(q) = solved_duty else {
+                    continue;
+                };
+
+                // Derive missing temperatures from `q`
+                if !hot_is_util {
+                    match (th_in, th_out) {
+                        (Some(ti), None) => {
+                            th_out = self.side_other_temp(hx_snapshot.hot, ti, q, true, true);
+                        }
+                        (None, Some(to)) => {
+                            th_in = self.side_other_temp(hx_snapshot.hot, to, q, false, true);
+                        }
+                        (None, None) => continue,
+                        (Some(_), Some(_)) => {}
+                    }
+                }
+                if !cold_is_util {
+                    match (tc_in, tc_out) {
+                        (Some(ti), None) => {
+                            tc_out = self.side_other_temp(hx_snapshot.cold, ti, q, true, false);
+                        }
+                        (None, Some(to)) => {
+                            tc_in = self.side_other_temp(hx_snapshot.cold, to, q, false, false);
+                        }
+                        (None, None) => continue,
+                        (Some(_), Some(_)) => {}
+                    }
+                }
+
+                if let (Some(hi), Some(ho), Some(ci), Some(co)) = (th_in, th_out, tc_in, tc_out) {
+                    let slot = &mut self.exchangers[i];
+                    slot.duty = q;
+                    slot.t_hot_in = hi;
+                    slot.t_hot_out = ho;
+                    slot.t_cold_in = ci;
+                    slot.t_cold_out = co;
+                    slot.is_solved = true;
+                    solved[i] = true;
+                    progress = true;
+                }
+            }
+
+            if solved.iter().all(|&s| s) || !progress {
+                break;
+            }
+        }
+
+        let mut issues = Vec::new();
+        for (i, hx) in self.exchangers.iter().enumerate() {
+            if !solved[i] {
+                issues.push(HenIssue {
+                    severity: IssueSeverity::Error,
+                    exchanger_id: Some(hx.id),
+                    stream_id: None,
+                    code: "INDETERMINATE_SPEC".to_string(),
+                    message: format!(
+                        "Неопределённая спецификация ТО #{} («{}»): проверьте циклические ссылки, двойной Tick-Off или недостающие температуры",
+                        hx.id, hx.name
+                    ),
+                });
+            }
+        }
+        issues
     }
 
     /// Places a heat exchanger specifying hot-side and cold-side **inlet** temperatures
@@ -916,20 +1440,49 @@ impl HeatExchangerNetwork {
 
     /// Evaluates the entire network using standard CRF annualization.
     pub fn evaluate(&self, cost_model: &CostModel) -> NetworkEvaluation {
-        self.evaluate_with_mode(cost_model, AnnualizationMode::StandardCrf)
+        self.evaluate_with_pinches(cost_model, AnnualizationMode::StandardCrf, &[])
     }
 
-    /// Evaluates the entire network: areas, costs, thermodynamic errors, Pinch rules, and stream balances,
-    /// using the selected capital annualization mode (`StandardCrf` vs `HintLegacy`).
+    /// Evaluates the entire network using the selected capital annualization mode (`StandardCrf` vs `HintLegacy`).
     pub fn evaluate_with_mode(
         &self,
         cost_model: &CostModel,
         annualization_mode: AnnualizationMode,
     ) -> NetworkEvaluation {
+        self.evaluate_with_pinches(cost_model, annualization_mode, &[])
+    }
+
+    /// Evaluates the entire network with all 7 HINT 2.2 `Run Status` checks (`FUN_00456eb0`),
+    /// including additional / utility pinches (`extra_pinches_shifted`), out-of-range temperatures,
+    /// and overlapping temperature intervals on the same stream/branch.
+    pub fn evaluate_with_pinches(
+        &self,
+        cost_model: &CostModel,
+        annualization_mode: AnnualizationMode,
+        extra_pinches_shifted: &[f64],
+    ) -> NetworkEvaluation {
         let pinch = analyze_pinch(&self.streams, self.dt_min);
         let t_hot_p = pinch.t_pinch_hot();
         let t_cold_p = pinch.t_pinch_cold();
         let has_active_pinch = pinch.q_hot_min > EPS && pinch.q_cold_min > EPS;
+
+        // Deduplicated list of additional / utility pinches (excluding primary pinch)
+        let mut aux_pinches_shifted: Vec<f64> = pinch
+            .pinch_temperatures_shifted
+            .iter()
+            .skip(1)
+            .copied()
+            .collect();
+        for &up in extra_pinches_shifted {
+            let is_primary = pinch
+                .pinch_temperatures_shifted
+                .first()
+                .map(|&p| (p - up).abs() < 1e-3)
+                .unwrap_or(false);
+            if !is_primary && !aux_pinches_shifted.iter().any(|&p| (p - up).abs() < 1e-3) {
+                aux_pinches_shifted.push(up);
+            }
+        }
 
         let mut hx_results = Vec::with_capacity(self.exchangers.len());
         let mut all_issues = Vec::new();
@@ -947,73 +1500,143 @@ impl HeatExchangerNetwork {
             let kind = hx.kind();
             let mut issues = Vec::new();
 
-            // 1. Validate stream/utility polarity
-            if let ExchangerSide::ProcessStream { stream_id, .. } = hx.hot
-                && let Some(s) = self.find_stream(stream_id)
-                && s.kind() != StreamKind::Hot
-            {
-                issues.push(HenIssue {
-                    severity: IssueSeverity::Error,
-                    exchanger_id: Some(hx.id),
-                    stream_id: Some(stream_id),
-                    code: "WRONG_STREAM_KIND".to_string(),
-                    message: format!("Stream {stream_id} is Cold, cannot be on the hot side"),
-                });
-            }
-            if let ExchangerSide::ProcessStream { stream_id, .. } = hx.cold
-                && let Some(s) = self.find_stream(stream_id)
-                && s.kind() != StreamKind::Cold
-            {
-                issues.push(HenIssue {
-                    severity: IssueSeverity::Error,
-                    exchanger_id: Some(hx.id),
-                    stream_id: Some(stream_id),
-                    code: "WRONG_STREAM_KIND".to_string(),
-                    message: format!("Stream {stream_id} is Hot, cannot be on the cold side"),
-                });
-            }
-
-            // 2. Temperature driving forces & Second Law / ΔT_min checks
-            let dt_hot_end = hx.t_hot_in - hx.t_cold_out;
-            let dt_cold_end = hx.t_hot_out - hx.t_cold_in;
-
-            if dt_hot_end <= EPS || dt_cold_end <= EPS {
+            if !hx.is_solved {
                 issues.push(HenIssue {
                     severity: IssueSeverity::Error,
                     exchanger_id: Some(hx.id),
                     stream_id: None,
-                    code: "TEMP_CROSSOVER".to_string(),
+                    code: "INDETERMINATE_SPEC".to_string(),
                     message: format!(
-                        "Temperature crossover in '{}': ΔT_hot_end={dt_hot_end:.2} K, ΔT_cold_end={dt_cold_end:.2} K",
-                        hx.name
+                        "ТО #{} («{}») не рассчитан: неопределённая или циклическая спецификация",
+                        hx.id, hx.name
                     ),
                 });
-            } else {
-                let min_dt = dt_hot_end.min(dt_cold_end);
-                if min_dt + 1e-4 < self.dt_min {
+            }
+
+            // 1. Validate stream/utility polarity & Rule #4: temperature bounds [T_min - 0.001, T_max + 0.001]
+            if let ExchangerSide::ProcessStream { stream_id, .. } = hx.hot
+                && let Some(s) = self.find_stream(stream_id)
+            {
+                if s.kind() != StreamKind::Hot {
                     issues.push(HenIssue {
-                        severity: IssueSeverity::Warning,
+                        severity: IssueSeverity::Error,
                         exchanger_id: Some(hx.id),
-                        stream_id: None,
-                        code: "DT_MIN_VIOLATION".to_string(),
-                        message: format!(
-                            "Minimum approach in '{}' is {min_dt:.2} K < ΔT_min ({:.2} K)",
-                            hx.name, self.dt_min
-                        ),
+                        stream_id: Some(stream_id),
+                        code: "WRONG_STREAM_KIND".to_string(),
+                        message: format!("Stream {stream_id} is Cold, cannot be on the hot side"),
                     });
+                } else if hx.is_solved {
+                    let s_lo = s.t_supply().min(s.t_target());
+                    let s_hi = s.t_supply().max(s.t_target());
+                    let out_of_bounds = hx.t_hot_in < s_lo - 1e-3
+                        || hx.t_hot_in > s_hi + 1e-3
+                        || hx.t_hot_out < s_lo - 1e-3
+                        || hx.t_hot_out > s_hi + 1e-3
+                        || (!s.is_phase_change && hx.t_hot_out > hx.t_hot_in + 1e-3);
+                    if out_of_bounds {
+                        issues.push(HenIssue {
+                            severity: IssueSeverity::Error,
+                            exchanger_id: Some(hx.id),
+                            stream_id: Some(stream_id),
+                            code: "TEMP_OUT_OF_RANGE".to_string(),
+                            message: format!(
+                                "Температуры ТО #{} на горячем потоке S{} ({:.2} → {:.2}) выходят за диапазон потока [{:.2}, {:.2}]",
+                                hx.id, stream_id, hx.t_hot_in, hx.t_hot_out, s_lo, s_hi
+                            ),
+                        });
+                    }
+                }
+            }
+            if let ExchangerSide::ProcessStream { stream_id, .. } = hx.cold
+                && let Some(s) = self.find_stream(stream_id)
+            {
+                if s.kind() != StreamKind::Cold {
+                    issues.push(HenIssue {
+                        severity: IssueSeverity::Error,
+                        exchanger_id: Some(hx.id),
+                        stream_id: Some(stream_id),
+                        code: "WRONG_STREAM_KIND".to_string(),
+                        message: format!("Stream {stream_id} is Hot, cannot be on the cold side"),
+                    });
+                } else if hx.is_solved {
+                    let s_lo = s.t_supply().min(s.t_target());
+                    let s_hi = s.t_supply().max(s.t_target());
+                    let out_of_bounds = hx.t_cold_in < s_lo - 1e-3
+                        || hx.t_cold_in > s_hi + 1e-3
+                        || hx.t_cold_out < s_lo - 1e-3
+                        || hx.t_cold_out > s_hi + 1e-3
+                        || (!s.is_phase_change && hx.t_cold_out < hx.t_cold_in - 1e-3);
+                    if out_of_bounds {
+                        issues.push(HenIssue {
+                            severity: IssueSeverity::Error,
+                            exchanger_id: Some(hx.id),
+                            stream_id: Some(stream_id),
+                            code: "TEMP_OUT_OF_RANGE".to_string(),
+                            message: format!(
+                                "Температуры ТО #{} на холодном потоке S{} ({:.2} → {:.2}) выходят за диапазон потока [{:.2}, {:.2}]",
+                                hx.id, stream_id, hx.t_cold_in, hx.t_cold_out, s_lo, s_hi
+                            ),
+                        });
+                    }
                 }
             }
 
-            // 3. Area, F_T, CAPEX, OPEX
+            // 2. Temperature driving forces & Second Law / ΔT_min checks (Rules #7 and #1)
+            let dt_hot_end = hx.t_hot_in - hx.t_cold_out;
+            let dt_cold_end = hx.t_hot_out - hx.t_cold_in;
+
+            if hx.is_solved {
+                if dt_hot_end <= EPS || dt_cold_end <= EPS {
+                    issues.push(HenIssue {
+                        severity: IssueSeverity::Error,
+                        exchanger_id: Some(hx.id),
+                        stream_id: None,
+                        code: "TEMP_CROSSOVER".to_string(),
+                        message: format!(
+                            "Temperature crossover in '{}': ΔT_hot_end={dt_hot_end:.2} K, ΔT_cold_end={dt_cold_end:.2} K",
+                            hx.name
+                        ),
+                    });
+                } else {
+                    let min_dt = dt_hot_end.min(dt_cold_end);
+                    if min_dt + 1e-4 < self.dt_min {
+                        issues.push(HenIssue {
+                            severity: IssueSeverity::Warning,
+                            exchanger_id: Some(hx.id),
+                            stream_id: None,
+                            code: "DT_MIN_VIOLATION".to_string(),
+                            message: format!(
+                                "Minimum approach in '{}' is {min_dt:.2} K < ΔT_min ({:.2} K)",
+                                hx.name, self.dt_min
+                            ),
+                        });
+                    }
+                }
+            }
+
+            // 3. Area, F_T, CAPEX (with exact area-dependent F_M,eff when cost_spec is set), OPEX
             let (h_hot, cost_h) = self.side_h_and_cost(hx.hot, cost_model.exchanger_cost);
             let (h_cold, cost_c) = self.side_h_and_cost(hx.cold, cost_model.exchanger_cost);
             let u_overall = 1.0 / (1.0 / h_hot + 1.0 / h_cold);
 
-            let dt_lm = lmtd(dt_hot_end, dt_cold_end);
-            let ft_factor =
-                shell_and_tube_ft(hx.t_hot_in, hx.t_hot_out, hx.t_cold_in, hx.t_cold_out, hx.shells);
+            let dt_lm = if hx.is_solved {
+                lmtd(dt_hot_end, dt_cold_end)
+            } else {
+                None
+            };
+            let ft_factor = if hx.is_solved {
+                shell_and_tube_ft(
+                    hx.t_hot_in,
+                    hx.t_hot_out,
+                    hx.t_cold_in,
+                    hx.t_cold_out,
+                    hx.shells,
+                )
+            } else {
+                None
+            };
 
-            if hx.shells > 0 && ft_factor.is_none() {
+            if hx.is_solved && hx.shells > 0 && ft_factor.is_none() {
                 issues.push(HenIssue {
                     severity: IssueSeverity::Error,
                     exchanger_id: Some(hx.id),
@@ -1027,53 +1650,68 @@ impl HeatExchangerNetwork {
             }
 
             let area = match (dt_lm, ft_factor) {
-                (Some(lm), Some(ft)) if lm > EPS && ft > EPS => Some(hx.duty / (u_overall * ft * lm)),
+                (Some(lm), Some(ft)) if lm > EPS && ft > EPS && hx.duty > EPS => {
+                    Some(hx.duty / (u_overall * ft * lm))
+                }
                 _ => None,
             };
 
-            let corr = hx.cost_override.unwrap_or(match kind {
-                ExchangerKind::Heater => cost_h,
-                ExchangerKind::Cooler => cost_c,
-                _ => cost_model.exchanger_cost,
-            });
+            let corr = if let Some(ov) = hx.cost_override {
+                ov
+            } else if let (Some(cs), Some(a)) = (hx.cost_spec, area) {
+                estimate_cost_correlation_by_spec(cs, Some(a))
+                    .map(|est| est.correlation)
+                    .unwrap_or(cost_model.exchanger_cost)
+            } else {
+                match kind {
+                    ExchangerKind::Heater => cost_h,
+                    ExchangerKind::Cooler => cost_c,
+                    _ => cost_model.exchanger_cost,
+                }
+            };
             let capital_cost = match area {
                 Some(a) if a > EPS => cost_model.lang_factor * (corr.a + corr.b * a.powf(corr.c)),
                 _ => 0.0,
             };
 
-            let operating_cost = match kind {
-                ExchangerKind::Heater => {
-                    total_hot_util += hx.duty;
-                    if let ExchangerSide::Utility { utility_id } = hx.hot {
-                        self.find_utility(utility_id)
-                            .map(|u| hx.duty * u.unit_cost)
-                            .unwrap_or(0.0)
-                    } else {
+            let operating_cost = if !hx.is_solved {
+                0.0
+            } else {
+                match kind {
+                    ExchangerKind::Heater => {
+                        total_hot_util += hx.duty;
+                        if let ExchangerSide::Utility { utility_id } = hx.hot {
+                            self.find_utility(utility_id)
+                                .map(|u| hx.duty * u.unit_cost)
+                                .unwrap_or(0.0)
+                        } else {
+                            0.0
+                        }
+                    }
+                    ExchangerKind::Cooler => {
+                        total_cold_util += hx.duty;
+                        if let ExchangerSide::Utility { utility_id } = hx.cold {
+                            self.find_utility(utility_id)
+                                .map(|u| hx.duty * u.unit_cost)
+                                .unwrap_or(0.0)
+                        } else {
+                            0.0
+                        }
+                    }
+                    ExchangerKind::Recuperative => {
+                        total_recuperated += hx.duty;
                         0.0
                     }
+                    ExchangerKind::Invalid => 0.0,
                 }
-                ExchangerKind::Cooler => {
-                    total_cold_util += hx.duty;
-                    if let ExchangerSide::Utility { utility_id } = hx.cold {
-                        self.find_utility(utility_id)
-                            .map(|u| hx.duty * u.unit_cost)
-                            .unwrap_or(0.0)
-                    } else {
-                        0.0
-                    }
-                }
-                ExchangerKind::Recuperative => {
-                    total_recuperated += hx.duty;
-                    0.0
-                }
-                ExchangerKind::Invalid => 0.0,
             };
 
-            // 4. Three Golden Rules of Pinch Design
+            // 4. Rule #2: Three Golden Rules across primary pinch AND additional/utility pinches
             let mut cross_pinch_heat = 0.0;
             let mut utility_pinch_penalty = 0.0;
 
-            if has_active_pinch
+            if hx.is_solved
+                && has_active_pinch
                 && let (Some(thp), Some(tcp)) = (t_hot_p, t_cold_p)
             {
                 let q_h_above = heat_above_temp(hx.t_hot_in, hx.t_hot_out, hx.duty, thp);
@@ -1131,6 +1769,29 @@ impl HeatExchangerNetwork {
                 }
             }
 
+            // Check additional / utility pinches (HINT FUN_00456eb0 +0x53c)
+            if hx.is_solved && kind == ExchangerKind::Recuperative {
+                for &up_shifted in &aux_pinches_shifted {
+                    let thp = up_shifted + self.dt_min / 2.0;
+                    let tcp = up_shifted - self.dt_min / 2.0;
+                    let q_h_above = heat_above_temp(hx.t_hot_in, hx.t_hot_out, hx.duty, thp);
+                    let q_c_above = heat_above_temp(hx.t_cold_out, hx.t_cold_in, hx.duty, tcp);
+                    let cross = (q_h_above - q_c_above).max(0.0);
+                    if cross > 1e-2 {
+                        issues.push(HenIssue {
+                            severity: IssueSeverity::Warning,
+                            exchanger_id: Some(hx.id),
+                            stream_id: None,
+                            code: "UTILITY_PINCH_CROSS".to_string(),
+                            message: format!(
+                                "ТО #{} («{}») переносит {cross:.2} кВт через дополнительный/утилитный пинч ({thp:.1} / {tcp:.1})",
+                                hx.id, hx.name
+                            ),
+                        });
+                    }
+                }
+            }
+
             if let Some(a) = area {
                 total_area += a;
             }
@@ -1169,6 +1830,9 @@ impl HeatExchangerNetwork {
             let mut matched_ranges: Vec<(f64, f64)> = Vec::new();
 
             for hx in &self.exchangers {
+                if !hx.is_solved {
+                    continue;
+                }
                 if let ExchangerSide::ProcessStream { stream_id, .. } = hx.hot
                     && stream_id == s.id
                 {
@@ -1180,6 +1844,78 @@ impl HeatExchangerNetwork {
                 {
                     assigned += hx.duty;
                     matched_ranges.push((hx.t_cold_in.min(hx.t_cold_out), hx.t_cold_in.max(hx.t_cold_out)));
+                }
+            }
+
+            // Rule #6 (FUN_00456eb0): Check overlapping temperature intervals on each (stream_id, branch)
+            if !s.is_phase_change {
+                let mut per_branch: std::collections::BTreeMap<Option<usize>, Vec<(usize, f64, f64)>> =
+                    std::collections::BTreeMap::new();
+                for hx in &self.exchangers {
+                    if !hx.is_solved {
+                        continue;
+                    }
+                    if s.kind() == StreamKind::Hot {
+                        if let ExchangerSide::ProcessStream { stream_id, branch } = hx.hot
+                            && stream_id == s.id
+                        {
+                            per_branch
+                                .entry(branch)
+                                .or_default()
+                                .push((hx.id, hx.t_hot_in, hx.t_hot_out));
+                        }
+                    } else if let ExchangerSide::ProcessStream { stream_id, branch } = hx.cold
+                        && stream_id == s.id
+                    {
+                        per_branch
+                            .entry(branch)
+                            .or_default()
+                            .push((hx.id, hx.t_cold_in, hx.t_cold_out));
+                    }
+                }
+                for (_branch, mut segs) in per_branch {
+                    if segs.len() < 2 {
+                        continue;
+                    }
+                    if s.kind() == StreamKind::Hot {
+                        // Hot stream flows from high T_in to low T_out
+                        segs.sort_by(|a, b| b.1.total_cmp(&a.1));
+                        for w in segs.windows(2) {
+                            let (id_a, _in_a, out_a) = w[0];
+                            let (id_b, in_b, _out_b) = w[1];
+                            if out_a < in_b - 0.01 {
+                                all_issues.push(HenIssue {
+                                    severity: IssueSeverity::Error,
+                                    exchanger_id: Some(id_b),
+                                    stream_id: Some(s.id),
+                                    code: "OVERLAPPING_INTERVALS".to_string(),
+                                    message: format!(
+                                        "Перекрытие температурных интервалов ТО #{id_a} и ТО #{id_b} на горячем потоке S{} ({out_a:.2} < {in_b:.2})",
+                                        s.id
+                                    ),
+                                });
+                            }
+                        }
+                    } else {
+                        // Cold stream flows from low T_in to high T_out
+                        segs.sort_by(|a, b| a.1.total_cmp(&b.1));
+                        for w in segs.windows(2) {
+                            let (id_a, _in_a, out_a) = w[0];
+                            let (id_b, in_b, _out_b) = w[1];
+                            if out_a > in_b + 0.01 {
+                                all_issues.push(HenIssue {
+                                    severity: IssueSeverity::Error,
+                                    exchanger_id: Some(id_b),
+                                    stream_id: Some(s.id),
+                                    code: "OVERLAPPING_INTERVALS".to_string(),
+                                    message: format!(
+                                        "Перекрытие температурных интервалов ТО #{id_a} и ТО #{id_b} на холодном потоке S{} ({out_a:.2} > {in_b:.2})",
+                                        s.id
+                                    ),
+                                });
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1772,5 +2508,167 @@ mod tests {
         assert!(shell_and_tube_ft(180.0, 120.0, 80.0, 140.0, 1).is_none());
         let ft_2 = shell_and_tube_ft(180.0, 120.0, 80.0, 140.0, 2).unwrap();
         assert!(ft_2 > 0.75 && ft_2 < 1.0, "got ft_2={ft_2}");
+    }
+
+    #[test]
+    fn parametric_solver_handles_all_4_modes_linked_exchangers_and_partial_decoupling() {
+        // H1: 200 -> 60, CP=2 (Q=280); C1: 40 -> 180, CP=2 (Q=280)
+        let streams = vec![
+            Stream::linear(1, "H1", 200.0, 60.0, -280.0),
+            Stream::linear(2, "C1", 40.0, 180.0, 280.0),
+        ];
+        let mut hen = HeatExchangerNetwork::new(streams, 10.0);
+        hen.add_utility(Utility::hot(1, "Steam", 240.0, 240.0, 2.0, 100.0));
+        hen.add_utility(Utility::cold(2, "CW", 15.0, 25.0, 2.0, 20.0));
+
+        // E1 (Mode 1: UserTemperatures): H1 from supply 200 -> user 150 (Q=100), C1 outlet = boundary 180 -> C1_in = 130
+        let (e1, issues1) = hen
+            .add_parametric_exchanger(
+                "E1",
+                ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+                ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+                ParametricExchangerSpec {
+                    mode: ExchangerSpecMode::UserTemperatures,
+                    user_duty: 0.0,
+                    t_hot_in: TempEndpointSpec::StreamBoundary,
+                    t_hot_out: TempEndpointSpec::UserValue(150.0),
+                    t_cold_in: TempEndpointSpec::Calculated,
+                    t_cold_out: TempEndpointSpec::StreamBoundary,
+                },
+                0,
+                &[],
+            )
+            .unwrap();
+        assert!(issues1.is_empty());
+        assert!((hen.exchangers[0].duty - 100.0).abs() < 1e-6);
+        assert!((hen.exchangers[0].t_cold_in - 130.0).abs() < 1e-6);
+
+        // E2 (Mode 0: UserEnthalpy Q=80): linked to E1 on both sides (H1: 150->110, C1: 90->130)
+        let (e2, issues2) = hen
+            .add_parametric_exchanger(
+                "E2",
+                ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+                ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+                ParametricExchangerSpec {
+                    mode: ExchangerSpecMode::UserEnthalpy,
+                    user_duty: 80.0,
+                    t_hot_in: TempEndpointSpec::LinkedExchanger(e1),
+                    t_hot_out: TempEndpointSpec::Calculated,
+                    t_cold_in: TempEndpointSpec::Calculated,
+                    t_cold_out: TempEndpointSpec::LinkedExchanger(e1),
+                },
+                0,
+                &[],
+            )
+            .unwrap();
+        assert!(issues2.is_empty());
+        assert!((hen.exchangers[1].t_hot_in - 150.0).abs() < 1e-6);
+        assert!((hen.exchangers[1].t_hot_out - 110.0).abs() < 1e-6);
+        assert!((hen.exchangers[1].t_cold_in - 90.0).abs() < 1e-6);
+        assert!((hen.exchangers[1].t_cold_out - 130.0).abs() < 1e-6);
+
+        // E3 (Mode 3: ExhaustHot): automatically picks up remaining 280 - 180 = 100 kW, linked to E2 (H1: 110->60, C1: 40->90)
+        let (_e3, issues3) = hen
+            .add_parametric_exchanger(
+                "E3",
+                ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+                ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+                ParametricExchangerSpec {
+                    mode: ExchangerSpecMode::ExhaustHot,
+                    user_duty: 0.0,
+                    t_hot_in: TempEndpointSpec::LinkedExchanger(e2),
+                    t_hot_out: TempEndpointSpec::Calculated,
+                    t_cold_in: TempEndpointSpec::StreamBoundary,
+                    t_cold_out: TempEndpointSpec::Calculated,
+                },
+                0,
+                &[],
+            )
+            .unwrap();
+        assert!(issues3.is_empty());
+        assert!((hen.exchangers[2].duty - 100.0).abs() < 1e-6);
+        assert!((hen.exchangers[2].t_hot_out - 60.0).abs() < 1e-6);
+        assert!((hen.exchangers[2].t_cold_out - 90.0).abs() < 1e-6);
+
+        let eval = hen.evaluate(&CostModel::default());
+        assert!(eval.is_complete);
+        assert!(!eval.has_errors);
+        assert!(eval.issues.is_empty(), "unexpected issues: {:?}", eval.issues);
+    }
+
+    #[test]
+    fn parametric_solver_detects_circular_indeterminate_and_run_status_rules_4_and_6() {
+        let streams = vec![
+            Stream::linear(1, "H1", 200.0, 100.0, -200.0),
+            Stream::linear(2, "C1", 50.0, 150.0, 200.0),
+        ];
+        let mut hen = HeatExchangerNetwork::new(streams, 10.0);
+
+        // Two exchangers with overlapping intervals on H1 (200->140 and 160->110) AND out-of-range C1 (50->170 > 150)
+        hen.add_exchanger_explicit(
+            "E1",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+            ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+            120.0,
+            200.0,
+            140.0,
+            50.0,
+            110.0,
+            0,
+        )
+        .unwrap();
+        hen.add_exchanger_explicit(
+            "E2",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+            ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+            100.0,
+            160.0,
+            110.0,
+            120.0,
+            170.0,
+            0,
+        )
+        .unwrap();
+
+        let eval = hen.evaluate(&CostModel::default());
+        assert!(eval.issues.iter().any(|i| i.code == "OVERLAPPING_INTERVALS"));
+        assert!(eval.issues.iter().any(|i| i.code == "TEMP_OUT_OF_RANGE"));
+
+        // Circular ExhaustHot pair must produce INDETERMINATE_SPEC
+        let mut hen2 = HeatExchangerNetwork::new(
+            vec![
+                Stream::linear(1, "H1", 200.0, 100.0, -200.0),
+                Stream::linear(2, "C1", 50.0, 150.0, 200.0),
+            ],
+            10.0,
+        );
+        let spec_exhaust = ParametricExchangerSpec {
+            mode: ExchangerSpecMode::ExhaustHot,
+            user_duty: 0.0,
+            t_hot_in: TempEndpointSpec::StreamBoundary,
+            t_hot_out: TempEndpointSpec::Calculated,
+            t_cold_in: TempEndpointSpec::StreamBoundary,
+            t_cold_out: TempEndpointSpec::Calculated,
+        };
+        let _ = hen2.add_parametric_exchanger(
+            "A",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+            ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+            spec_exhaust,
+            0,
+            &[],
+        );
+        let (_, issues) = hen2
+            .add_parametric_exchanger(
+                "B",
+                ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+                ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+                spec_exhaust,
+                0,
+                &[],
+            )
+            .unwrap();
+        assert_eq!(issues.len(), 2);
+        assert!(issues.iter().all(|i| i.code == "INDETERMINATE_SPEC"));
     }
 }
