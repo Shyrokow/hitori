@@ -44,12 +44,13 @@ const ModalShell: React.FC<{
 }> = ({ title, widthClass = "max-w-3xl", onClose, children }) => (
   <div
     className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-    onClick={onClose}
+    onMouseDown={(e) => {
+      if (e.target === e.currentTarget) onClose();
+    }}
   >
     <div
       className={`w-full ${widthClass} max-h-[88vh] flex flex-col border rounded-sm shadow-2xl overflow-hidden`}
       style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-      onClick={(e) => e.stopPropagation()}
     >
       <div
         className="flex items-center justify-between px-3 py-2 border-b"

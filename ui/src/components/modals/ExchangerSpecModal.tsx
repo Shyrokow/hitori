@@ -527,12 +527,13 @@ export const ExchangerSpecModal: React.FC<ExchangerSpecModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className="w-full max-w-3xl max-h-[90vh] flex flex-col border rounded-sm shadow-2xl overflow-hidden"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div

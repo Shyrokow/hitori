@@ -303,7 +303,12 @@
    * Расширена левая область подписей на Grid Diagram (`X_LEFT = 175`) для аккуратного отображения длинных названий утилит.
 4. **Верификация `v0.3.2`:** `cargo test --offline --workspace` (**39/39 PASS**), `clippy -D warnings` (**0**), `tsc --noEmit` + `vite build` (**0**), пересобран `Hitori.exe`.
 
-### Итог Фазы D2 (`v0.3.0` → `v0.3.2`) и дальнейшие горизонты
+### Релиз `v0.3.3` (`fix/modal-backdrop-and-project-wizard-flow`): исправление закрытия модальных окон и перехода к вводу потоков
+1. **Исправлено ложное закрытие всех модальных окон при выделении текста мышью:** во всех 8 оверлеях (`ProjectAuthoringModals`, `ExchangerSpecModal`, `SplitStreamModal`, `GridFormatAndPlotsModals`, `WorkstationModals`, `App`) обработчик `onClick={onClose}` заменён на `onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}` — теперь протяжка выделения текста за границу поля ввода никогда не закрывает окно, а обычный клик вне окна по-прежнему работает.
+2. **Исправлен немедленный переход «Новый проект → Ввод потоков»:** убран лишний вызов `onClose()` в `NewProjectModal.submit`, который сбрасывал `setModal("streamEditor")` сразу после создания проекта; расширена колонка «Шкала температур» (`°C (Цельсий)` не обрезается), а в `StreamEditorModal` добавлен живой список уже добавленных потоков проекта с быстрым удалением.
+3. **Верификация `v0.3.3`:** `tsc --noEmit` + `vite build` (**0 ошибок**), `cargo test --offline --workspace` (**39/39 PASS**), пересобран `Hitori.exe`.
+
+### Итог Фазы D2 (`v0.3.0` → `v0.3.3`) и дальнейшие горизонты
 * [x] **Этап 1 (`feat/core-exact-costs-and-formulas`):** точные таблицы стоимости HINT 2.2 (22/33/6), аннуитет `StandardCrf`/`HintLegacy`, формулы `H(T)/T(H)`.
 * [x] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
 * [x] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
