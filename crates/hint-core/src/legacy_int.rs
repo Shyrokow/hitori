@@ -44,16 +44,16 @@ pub enum IntParseError {
 impl fmt::Display for IntParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(msg) => write!(f, "I/O error: {msg}"),
+            Self::Io(msg) => write!(f, "Ошибка чтения файла: {msg}"),
             Self::UnexpectedEof {
                 offset,
                 needed,
                 total,
             } => write!(
                 f,
-                "Unexpected EOF at 0x{offset:X}: needed {needed} bytes, total {total}"
+                "Неожиданный конец файла .int по смещению 0x{offset:X}: требуется {needed} байт, всего {total}"
             ),
-            Self::UnsupportedVersion(v) => write!(f, "Unsupported HINT .int version: {v}"),
+            Self::UnsupportedVersion(v) => write!(f, "Неподдерживаемая версия файла HINT .int: {v}"),
         }
     }
 }

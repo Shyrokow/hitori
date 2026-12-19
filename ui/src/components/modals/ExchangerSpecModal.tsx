@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, SlidersHorizontal, X } from "lucide-react";
 import { previewParametricExchanger } from "../../api/tauriBridge";
 import {
+  formatIssueCode,
   streamDh,
   streamKind,
   streamTs,
@@ -785,7 +786,7 @@ export const ExchangerSpecModal: React.FC<ExchangerSpecModalProps> = ({
                       color: iss.severity === "Error" ? "var(--danger)" : "var(--pinch)",
                     }}
                   >
-                    <b>{iss.code}:</b> {iss.message}
+                    <b title={iss.code}>{formatIssueCode(iss.code)}:</b> {iss.message}
                   </div>
                 ))}
               </div>
