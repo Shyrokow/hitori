@@ -13,7 +13,8 @@ use hint_core::expr::{sample_stream_formula, FormulaMode};
 use hint_core::feasibility::{analyze_feasibility, FeasibilityReport};
 use hint_core::hen::{
     DfpExchangerSegment, ExchangerProfilePoint, ExchangerSide, ExchangerSpec, HeatExchanger,
-    NetworkEvaluation, RemainingProblemResult, StreamSplit, Utility,
+    HenIssue, NetworkEvaluation, ParametricExchangerSpec, RemainingProblemResult, StreamSplit,
+    Utility,
 };
 use hint_core::legacy_int::load_int_file;
 use hint_core::loops::{
@@ -96,6 +97,34 @@ pub struct PlaceExchangerRequest {
     pub shells: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaceParametricExchangerRequest {
+    pub exchanger_id: Option<usize>,
+    pub name: String,
+    pub hot: ExchangerSide,
+    pub cold: ExchangerSide,
+    pub spec: ParametricExchangerSpec,
+    pub shells: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParametricPreviewResult {
+    pub is_solved: bool,
+    pub duty: f64,
+    pub t_hot_in: f64,
+    pub t_hot_out: f64,
+    pub t_cold_in: f64,
+    pub t_cold_out: f64,
+    pub dt_hot_end: f64,
+    pub dt_cold_end: f64,
+    pub dt_lm: Option<f64>,
+    pub ft_factor: Option<f64>,
+    pub area: Option<f64>,
+    pub capital_cost: f64,
+    pub operating_cost: f64,
+    pub issues: Vec<HenIssue>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CostCatalogResponse {
     pub cepci_base: f64,
@@ -113,7 +142,7 @@ pub struct GeneratedReport {
     pub markdown: String,
 }
 
-fn compute_analysis(document: WorkspaceDocument) -> WorkspaceAnalysis {
+fn compute_analysis(mut document: WorkspaceDocument) -> WorkspaceAnalysis {
     let active_streams = document.active_streams();
     let pinch = analyze_pinch(&active_streams, document.project.dt_min);
     let targets = evaluate_targets_with_settings(
@@ -132,12 +161,21 @@ fn compute_analysis(document: WorkspaceDocument) -> WorkspaceAnalysis {
         None,
     );
     let utility_placement = fit_utilities_to_gcc(&pinch, &document.utilities);
+    let util_pinch_temps: Vec<f64> = utility_placement
+        .utility_pinches
+        .iter()
+        .map(|u| u.t_shifted)
+        .collect();
     let feasibility = analyze_feasibility(&active_streams, &pinch);
 
-    let hen = document.to_hen();
-    let mut hen_eval = hen.evaluate_with_mode(
+    let mut hen = document.to_hen();
+    let _solver_issues = hen.solve_network(&util_pinch_temps);
+    document.exchangers = hen.exchangers.clone();
+
+    let mut hen_eval = hen.evaluate_with_pinches(
         &document.cost_model,
         document.settings.annualization_mode,
+        &util_pinch_temps,
     );
     let area_warnings = hen.check_integrity_area_warnings(&document.integrity_areas);
     hen_eval.issues.extend(area_warnings);
@@ -335,6 +373,131 @@ fn place_exchanger_cmd(
     }
     document.sync_from_hen(&hen);
     Ok(compute_analysis(document))
+}
+
+#[tauri::command]
+fn place_parametric_exchanger_cmd(
+    mut document: WorkspaceDocument,
+    req: PlaceParametricExchangerRequest,
+) -> Result<WorkspaceAnalysis, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_pinch_temps: Vec<f64> = fit_utilities_to_gcc(&pinch, &document.utilities)
+        .utility_pinches
+        .into_iter()
+        .map(|u| u.t_shifted)
+        .collect();
+
+    let mut hen = document.to_hen();
+    if let Some(target_id) = req.exchanger_id {
+        if let Some(slot) = hen.exchangers.iter_mut().find(|e| e.id == target_id) {
+            slot.name = req.name;
+            slot.hot = req.hot;
+            slot.cold = req.cold;
+            slot.spec = Some(req.spec);
+            slot.shells = req.shells;
+            slot.is_solved = false;
+        } else {
+            return Err(format!("Теплообменник #{target_id} не найден"));
+        }
+        let _ = hen.solve_network(&util_pinch_temps);
+    } else {
+        let _ = hen.add_parametric_exchanger(
+            req.name,
+            req.hot,
+            req.cold,
+            req.spec,
+            req.shells,
+            &util_pinch_temps,
+        )?;
+    }
+    document.sync_from_hen(&hen);
+    Ok(compute_analysis(document))
+}
+
+#[tauri::command]
+fn preview_parametric_exchanger_cmd(
+    document: WorkspaceDocument,
+    req: PlaceParametricExchangerRequest,
+) -> Result<ParametricPreviewResult, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_pinch_temps: Vec<f64> = fit_utilities_to_gcc(&pinch, &document.utilities)
+        .utility_pinches
+        .into_iter()
+        .map(|u| u.t_shifted)
+        .collect();
+
+    let mut hen = document.to_hen();
+    let target_id = if let Some(eid) = req.exchanger_id {
+        if let Some(slot) = hen.exchangers.iter_mut().find(|e| e.id == eid) {
+            slot.name = req.name;
+            slot.hot = req.hot;
+            slot.cold = req.cold;
+            slot.spec = Some(req.spec);
+            slot.shells = req.shells;
+            slot.is_solved = false;
+        } else {
+            return Err(format!("Теплообменник #{eid} не найден"));
+        }
+        let _ = hen.solve_network(&util_pinch_temps);
+        eid
+    } else {
+        let (new_id, _) = hen.add_parametric_exchanger(
+            req.name,
+            req.hot,
+            req.cold,
+            req.spec,
+            req.shells,
+            &util_pinch_temps,
+        )?;
+        new_id
+    };
+
+    let eval = hen.evaluate_with_pinches(
+        &document.cost_model,
+        document.settings.annualization_mode,
+        &util_pinch_temps,
+    );
+    let hx = hen
+        .exchangers
+        .iter()
+        .find(|e| e.id == target_id)
+        .ok_or("Preview exchanger missing")?;
+    let res = eval
+        .exchangers
+        .iter()
+        .find(|r| r.exchanger_id == target_id)
+        .ok_or("Preview exchanger result missing")?;
+
+    // Include any global issues touching this exchanger (e.g. OVERLAPPING_INTERVALS)
+    let mut combined_issues = res.issues.clone();
+    for iss in &eval.issues {
+        if iss.exchanger_id == Some(target_id)
+            && !combined_issues
+                .iter()
+                .any(|x| x.code == iss.code && x.message == iss.message)
+        {
+            combined_issues.push(iss.clone());
+        }
+    }
+
+    Ok(ParametricPreviewResult {
+        is_solved: hx.is_solved,
+        duty: hx.duty,
+        t_hot_in: hx.t_hot_in,
+        t_hot_out: hx.t_hot_out,
+        t_cold_in: hx.t_cold_in,
+        t_cold_out: hx.t_cold_out,
+        dt_hot_end: res.dt_hot_end,
+        dt_cold_end: res.dt_cold_end,
+        dt_lm: res.dt_lm,
+        ft_factor: res.ft_factor,
+        area: res.area,
+        capital_cost: res.capital_cost,
+        operating_cost: res.operating_cost,
+        issues: combined_issues,
+    })
 }
 
 #[tauri::command]
@@ -581,6 +744,8 @@ pub fn run() {
             analyze_workspace,
             sweep_dt_min_cmd,
             place_exchanger_cmd,
+            place_parametric_exchanger_cmd,
+            preview_parametric_exchanger_cmd,
             update_exchanger_cmd,
             remove_exchanger_cmd,
             set_stream_split_cmd,
