@@ -4,6 +4,7 @@ import {
   FilePlus2,
   FolderOpen,
   GitFork,
+  Image,
   Layers,
   Link2,
   MousePointer,
@@ -15,7 +16,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { saveExportedText } from "../../api/tauriBridge";
+import { exportSvgToFile, exportSvgToPngFile } from "../../utils/svgExport";
 import {
   DEFAULT_GRID_FORMAT,
   type GridFormatSettings,
@@ -219,10 +220,10 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   );
 
   // Layout geometry constants (driven by Grid Format dialog)
-  const W = 1040;
-  const X_LEFT = 150;
-  const X_RIGHT = 890;
-  const X_PINCH = 520;
+  const W = 1080;
+  const X_LEFT = 175;
+  const X_RIGHT = 930;
+  const X_PINCH = 552;
   const ROW_STEP = format.rowStep;
   const BRANCH_GAP = format.branchGap;
   const fs = format.fontSize;
@@ -410,12 +411,33 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     onOpenNewExchangerSpec(hot, cold);
   };
 
+  const buildGridExportOptions = () => {
+    const pinchStr =
+      tpHot !== null && tpCold !== null
+        ? `Пинч: ${tpHot.toFixed(1)} / ${tpCold.toFixed(1)} ${uT}`
+        : "Пороговая задача";
+    return {
+      headerTitle: `Сетка теплообменников — ${doc.title || "Hitori"}`,
+      headerSubtitle: `ΔT_min = ${doc.project.dt_min} K · ${pinchStr} · Q_H = ${hen_eval.total_hot_utility.toFixed(1)} / ${pinch.q_hot_min.toFixed(1)} кВт · Q_C = ${hen_eval.total_cold_utility.toFixed(1)} / ${pinch.q_cold_min.toFixed(1)} кВт · ТО: ${doc.exchangers.length} · A = ${hen_eval.total_area.toFixed(1)} м²`,
+      legendItems: [
+        { name: "Горячие потоки", color: "var(--hot)" },
+        { name: "Холодные потоки", color: "var(--cold)" },
+        { name: "Линия пинча", color: "var(--pinch)", dashed: true },
+        ...(utility_placement.utility_pinches.length > 0
+          ? [{ name: "Утилитный пинч (УТП)", color: "var(--util-pinch)", dashed: true }]
+          : []),
+      ],
+    };
+  };
+
   const handleExportSvg = async () => {
     if (!svgRef.current) return;
-    const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    const serialized = new XMLSerializer().serializeToString(clone);
-    await saveExportedText("grid_diagram.svg", "Векторная графика SVG", "svg", serialized);
+    await exportSvgToFile(svgRef.current, "grid_diagram.svg", buildGridExportOptions());
+  };
+
+  const handleExportPng = async () => {
+    if (!svgRef.current) return;
+    await exportSvgToPngFile(svgRef.current, "grid_diagram.png", buildGridExportOptions());
   };
 
   // Highlight lookup for loops/paths
@@ -502,8 +524,21 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
           <button className="cad-btn" onClick={onOpenFormatModal} title="Формат диаграммы (шрифт, шаг потоков, подписи)">
             <Sliders size={12} /> Формат
           </button>
-          <button className="cad-btn" onClick={handleExportSvg}>
+          <button
+            className="cad-btn"
+            disabled={doc.project.streams.length === 0}
+            onClick={() => void handleExportSvg()}
+            title="Экспорт в автономный векторный SVG (все цвета, линии и шрифты встроены)"
+          >
             <Download size={12} /> SVG
+          </button>
+          <button
+            className="cad-btn"
+            disabled={doc.project.streams.length === 0}
+            onClick={() => void handleExportPng()}
+            title="Экспорт в чёткий PNG высокого разрешения (3× для отчётов и Word)"
+          >
+            <Image size={12} /> PNG
           </button>
         </div>
       </div>
@@ -757,8 +792,8 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   strokeWidth={isSel ? 1.8 : 1}
                   strokeDasharray="4 2"
                 />
-                <text x={X_LEFT - 8} y={ur.y + 4} textAnchor="end" fontSize={10.5} fontWeight={600} fill={color}>
-                  U{ur.id}: {ur.name.slice(0, 18)}
+                <text x={X_LEFT - 8} y={ur.y + 4} textAnchor="end" fontSize={10} fontWeight={600} fill={color}>
+                  U{ur.id}: {ur.name.length > 22 ? `${ur.name.slice(0, 21)}…` : ur.name}
                 </text>
                 <text x={X_RIGHT + 8} y={ur.y + 4} fontSize={10} fill={color} className="num">
                   {ur.tStr}
@@ -808,17 +843,32 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   });
                 }}
               >
-                {/* Selection / Integrity highlight strip */}
-                {(isSel || areaObj) && (
+                {/* Integrity area tint (kept in exports) */}
+                {areaObj && (
                   <rect
                     x={16}
                     y={(branchYs.length ? branchYs[0] : y) - 16}
                     width={W - 32}
                     height={(branchYs.length ? branchYs[branchYs.length - 1] - branchYs[0] : 0) + 32}
                     rx={3}
-                    fill={isSel ? "var(--bg-selected)" : `${areaObj?.color}12`}
-                    stroke={isSel ? "var(--accent)" : areaObj?.color}
-                    strokeWidth={isSel ? 1 : 0.6}
+                    fill={`${areaObj.color}12`}
+                    stroke={areaObj.color}
+                    strokeWidth={0.6}
+                    pointerEvents="none"
+                  />
+                )}
+                {/* Interactive selection highlight (stripped from exported SVG/PNG) */}
+                {isSel && (
+                  <rect
+                    data-export-ignore="true"
+                    x={16}
+                    y={(branchYs.length ? branchYs[0] : y) - 16}
+                    width={W - 32}
+                    height={(branchYs.length ? branchYs[branchYs.length - 1] - branchYs[0] : 0) + 32}
+                    rx={3}
+                    fill="var(--bg-selected)"
+                    stroke="var(--accent)"
+                    strokeWidth={1}
                     pointerEvents="none"
                   />
                 )}
@@ -1031,9 +1081,9 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   {(isHot ? tt : ts).toFixed(1)}
                 </text>
 
-                {/* Feasibility badge during connect mode */}
+                {/* Feasibility badge during connect mode (UI-only, excluded from SVG/PNG export) */}
                 {feasBadge && (
-                  <g>
+                  <g data-export-ignore="true">
                     <rect
                       x={X_RIGHT + 14}
                       y={y - 10}
