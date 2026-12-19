@@ -16,7 +16,7 @@ use hint_core::hen::{
     HenIssue, NetworkEvaluation, ParametricExchangerSpec, RemainingProblemResult, StreamSplit,
     Utility,
 };
-use hint_core::legacy_int::load_int_file;
+use hint_core::legacy_int::{load_int_workspace, save_int_file};
 use hint_core::loops::{
     analyze_shift_cost, apply_shift, build_disturbances_matrix, build_maximum_tree, build_nam,
     find_loops, find_paths, DisturbancesMatrix, HeatLoadLoop, HeatLoadPath, MaximumTree,
@@ -270,13 +270,13 @@ fn list_sample_int_files() -> Vec<SampleFileInfo> {
 #[tauri::command]
 fn open_int_file(path: String) -> Result<WorkspaceAnalysis, String> {
     let p = Path::new(&path);
-    let project = load_int_file(p).map_err(|e| e.to_string())?;
-    let title = p
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Импортированный проект".to_string());
-    let doc = WorkspaceDocument::from_project(title, project);
+    let doc = load_int_workspace(p).map_err(|e| e.to_string())?;
     Ok(compute_analysis(doc))
+}
+
+#[tauri::command]
+fn export_int_file(path: String, document: WorkspaceDocument) -> Result<(), String> {
+    save_int_file(&document, path)
 }
 
 #[tauri::command]
@@ -791,6 +791,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_sample_int_files,
             open_int_file,
+            export_int_file,
             open_json_file,
             save_json_file,
             save_text_file,
