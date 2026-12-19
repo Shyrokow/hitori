@@ -1,8 +1,14 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
+  ArrowRight,
   BarChart3,
   BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Columns2,
   Compass,
   DollarSign,
@@ -11,13 +17,14 @@ import {
   Flame,
   FolderOpen,
   GitBranch,
-  HelpCircle,
   Layers,
   LayoutGrid,
+  Menu,
   Moon,
   PanelBottom,
-  PanelLeft,
-  PanelRight,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Redo2,
   Save,
@@ -198,15 +205,29 @@ interface AutosavePayload {
   document: WorkspaceDocument;
 }
 
-type MenuId =
+const PRIMARY_TABS: MainTab[] = ["grid", "composite", "gcc", "cascade", "dfp"];
+const OVERFLOW_TABS: MainTab[] = ["supertarget", "exergy", "retrofit", "sensitivity"];
+
+type PopoverMenuId = "app" | "views" | "tools";
+
+type AppMenuCategory =
   | "file"
   | "edit"
   | "view"
   | "streams"
   | "hen"
   | "charts"
-  | "tools"
   | "help";
+
+const APP_MENU_CATEGORIES: { id: AppMenuCategory; label: string }[] = [
+  { id: "file", label: "Файл" },
+  { id: "edit", label: "Правка" },
+  { id: "view", label: "Вид" },
+  { id: "streams", label: "Потоки" },
+  { id: "hen", label: "Теплообменники" },
+  { id: "charts", label: "Диаграммы" },
+  { id: "help", label: "Справка" },
+];
 
 const MAX_HISTORY = 40;
 
@@ -223,13 +244,14 @@ export function App() {
   const [undoStack, setUndoStack] = useState<WorkspaceDocument[]>([]);
   const [redoStack, setRedoStack] = useState<WorkspaceDocument[]>([]);
 
-  // Workbench UI layout state
+  // Workbench UI layout state (Right dock collapsed into 36px contextual edge rail by default)
+  const [enteredWorkbench, setEnteredWorkbench] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [activeTab, setActiveTab] = useState<MainTab>("grid");
   const [splitView, setSplitView] = useState(false);
   const [secondaryTab, setSecondaryTab] = useState<MainTab>("composite");
   const [showLeftDock, setShowLeftDock] = useState(true);
-  const [showRightDock, setShowRightDock] = useState(true);
+  const [showRightDock, setShowRightDock] = useState(false);
   const [rightDockTab, setRightDockTab] = useState<"inspector" | "ai">("inspector");
   const [rightWidth, setRightWidth] = useState<number>(() => {
     try {
@@ -238,11 +260,11 @@ export function App() {
     } catch {
       // ignore
     }
-    return 360;
+    return 336;
   });
   const [pendingAiPrompt, setPendingAiPrompt] = useState<PendingAiPrompt | null>(null);
   const [showBottomDock, setShowBottomDock] = useState(true);
-  const [bottomHeight, setBottomHeight] = useState(225);
+  const [bottomHeight, setBottomHeight] = useState(196);
   const [hoveredStreamId, setHoveredStreamId] = useState<number | null>(null);
   const [baseline, setBaseline] = useState<NetworkBaseline | null>(null);
   const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(() => {
@@ -303,13 +325,15 @@ export function App() {
 
   // Modals, Menus & Status
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
-  const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
+  const [openMenu, setOpenMenu] = useState<PopoverMenuId | null>(null);
+  const [appMenuCat, setAppMenuCat] = useState<AppMenuCategory>("file");
   const [dtInput, setDtInput] = useState("10");
   const [optimizing, setOptimizing] = useState(false);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const aboutBackdropDownRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -454,7 +478,39 @@ export function App() {
     [commitDocument, showToast]
   );
 
+  const handleSelectEntity = useCallback((next: SelectedEntity) => {
+    setSelected(next);
+    if (next.kind !== "none") {
+      setShowRightDock(true);
+      setRightDockTab("inspector");
+    }
+  }, []);
+
+  const handleQuickAddUtility = useCallback(() => {
+    handleUpdateDocument((d) => {
+      const nextId = d.utilities.reduce((m, u) => Math.max(m, u.id), 0) + 1;
+      return {
+        ...d,
+        utilities: [
+          ...d.utilities,
+          {
+            id: nextId,
+            name: `Пар уровень ${nextId}`,
+            kind: "Hot",
+            t_supply: 180,
+            t_target: 180,
+            h: 2.0,
+            unit_cost: 90,
+            cost: d.project.default_cost_1,
+          },
+        ],
+      };
+    });
+    showToast("Добавлена новая утилита");
+  }, [handleUpdateDocument, showToast]);
+
   const toggleAiDrawer = useCallback(() => {
+    setEnteredWorkbench(true);
     setShowRightDock((open) => {
       if (open && rightDockTab === "ai") return false;
       setRightDockTab("ai");
@@ -463,6 +519,7 @@ export function App() {
   }, [rightDockTab]);
 
   const askAi = useCallback((prompt: string) => {
+    setEnteredWorkbench(true);
     setShowRightDock(true);
     setRightDockTab("ai");
     setPendingAiPrompt({ id: Date.now(), text: prompt });
@@ -523,6 +580,9 @@ export function App() {
   // File operations
   const loadFreshAnalysis = (res: WorkspaceAnalysis, filePath: string | null) => {
     setAnalysis(res);
+    if (res.document.project.streams.length > 0 || filePath !== null) {
+      setEnteredWorkbench(true);
+    }
     setCurrentFilePath(filePath);
     setDtInput(String(Number(res.document.project.dt_min.toFixed(2))));
     setUndoStack([]);
@@ -555,6 +615,7 @@ export function App() {
         if (openStreamEditorAfter) {
           setModal({ kind: "streamEditor", streamId: null, initialIsHot: true });
         } else {
+          setEnteredWorkbench(true);
           setModal({ kind: "none" });
         }
       } catch (err) {
@@ -1256,7 +1317,7 @@ export function App() {
         <GridDiagramCanvas
           analysis={analysis}
           selected={selected}
-          onSelect={setSelected}
+          onSelect={handleSelectEntity}
           onHoverStream={setHoveredStreamId}
           recentFiles={recentFiles}
           onOpenRecentFile={(p) => void handleOpenPath(p)}
@@ -1375,32 +1436,6 @@ export function App() {
     );
   };
 
-  const renderMenuButton = (id: MenuId, label: string, items: React.ReactNode) => (
-    <div className="relative">
-      <button
-        className="px-2 py-0.5 text-[11.5px] rounded-xs transition-colors"
-        style={{
-          background: openMenu === id ? "var(--bg-selected)" : "transparent",
-          color: openMenu === id ? "var(--accent)" : "var(--text-main)",
-        }}
-        onClick={() => setOpenMenu((m) => (m === id ? null : id))}
-        onMouseEnter={() => {
-          if (openMenu !== null) setOpenMenu(id);
-        }}
-      >
-        {label}
-      </button>
-      {openMenu === id && (
-        <div
-          className="absolute left-0 top-full mt-0.5 min-w-[235px] py-1 border rounded-xs shadow-lg z-50"
-          style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-        >
-          {items}
-        </div>
-      )}
-    </div>
-  );
-
   const MenuItem: React.FC<{
     label: string;
     shortcut?: string;
@@ -1409,21 +1444,22 @@ export function App() {
     onClick: () => void;
   }> = ({ label, shortcut, disabled, checked, onClick }) => (
     <button
+      type="button"
       disabled={disabled}
       onClick={() => {
         setOpenMenu(null);
         onClick();
       }}
-      className="w-full px-3 py-1 text-left text-[11.5px] flex items-center justify-between gap-4 hover:bg-[var(--bg-hover)] disabled:opacity-40"
+      className="w-full px-2.5 py-1.5 rounded-md text-left text-[11.5px] flex items-center justify-between gap-4 hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors cursor-pointer"
     >
-      <span className="flex items-center gap-1.5">
-        <span className="w-3 text-center text-[10px]" style={{ color: "var(--accent)" }}>
+      <span className="flex items-center gap-1.5 min-w-0">
+        <span className="w-3 text-center text-[10px] shrink-0" style={{ color: "var(--accent)" }}>
           {checked ? "✓" : ""}
         </span>
-        {label}
+        <span className="truncate">{label}</span>
       </span>
       {shortcut && (
-        <span className="num text-[10px]" style={{ color: "var(--text-muted)" }}>
+        <span className="num text-[10px] shrink-0" style={{ color: "var(--text-muted)" }}>
           {shortcut}
         </span>
       )}
@@ -1442,292 +1478,531 @@ export function App() {
   const uT = doc?.project.temperature_scale === "Kelvin" ? "K" : "°C";
   const firstStreamId = doc?.project.streams[0]?.id ?? 1;
   const firstExchangerId = doc?.exchangers[0]?.id ?? 1;
+  const activeOverflowTab = OVERFLOW_TABS.includes(activeTab)
+    ? TABS.find((t) => t.id === activeTab) ?? null
+    : null;
+  const hasPinchPenalty =
+    (rpa?.energy_penalty_kw ?? 0) > 0.1 || (henEval?.total_cross_pinch_heat ?? 0) > 0.1;
+  const isLaunchScreen = Boolean(
+    analysis && !enteredWorkbench && analysis.document.project.streams.length === 0
+  );
+
+  const renderAppMenuContent = (cat: AppMenuCategory) => {
+    if (cat === "file") {
+      return (
+        <>
+          <MenuItem label="Новый пустой проект…" shortcut="Ctrl+N" onClick={() => setModal({ kind: "newProject" })} />
+          <MenuItem label="Учебный демо-проект (4 потока)" onClick={() => void handleNewDemo()} />
+          <MenuDivider />
+          <MenuItem label="Открыть (.int / .hitori.json)…" shortcut="Ctrl+O" onClick={() => void handleOpenFile()} />
+          <MenuItem label="Сохранить проект" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
+          <MenuItem label="Сохранить как…" shortcut="Ctrl+Shift+S" disabled={!analysis} onClick={() => void handleSaveProjectAs()} />
+          <MenuItem label="Экспорт в HINT 2.2 (*.int)…" shortcut="Ctrl+Shift+E" disabled={!analysis} onClick={() => void handleExportInt()} />
+          {recentFiles.length > 0 && (
+            <>
+              <MenuDivider />
+              <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                Недавние файлы
+              </div>
+              {recentFiles.slice(0, 5).map((rf) => (
+                <MenuItem
+                  key={rf.path}
+                  label={rf.name.length > 28 ? `${rf.name.slice(0, 27)}…` : rf.name}
+                  shortcut={rf.openedAt}
+                  onClick={() => void handleOpenPath(rf.path)}
+                />
+              ))}
+              <MenuItem
+                label="Очистить список недавних"
+                onClick={() => {
+                  setRecentFiles([]);
+                  try {
+                    localStorage.removeItem(RECENT_FILES_KEY);
+                  } catch {
+                    // ignore
+                  }
+                }}
+              />
+            </>
+          )}
+          <MenuDivider />
+          <MenuItem label="Инженерный отчёт (HTML / MD)…" disabled={!analysis} onClick={() => setModal({ kind: "report" })} />
+          <MenuItem label="Печать схемы / графика…" shortcut="Ctrl+P" disabled={!analysis} onClick={() => window.print()} />
+          <MenuDivider />
+          <MenuItem label="Автосохранение: Выкл" checked={autosaveMinutes === 0} onClick={() => setAutosaveMinutes(0)} />
+          <MenuItem label="Автосохранение: каждые 1 мин" checked={autosaveMinutes === 1} onClick={() => setAutosaveMinutes(1)} />
+          <MenuItem label="Автосохранение: каждые 2 мин" checked={autosaveMinutes === 2} onClick={() => setAutosaveMinutes(2)} />
+          <MenuItem label="Автосохранение: каждые 5 мин" checked={autosaveMinutes === 5} onClick={() => setAutosaveMinutes(5)} />
+        </>
+      );
+    }
+    if (cat === "edit") {
+      return (
+        <>
+          <MenuItem label="Отменить" shortcut="Ctrl+Z" disabled={undoStack.length === 0} onClick={() => void handleUndo()} />
+          <MenuItem label="Повторить" shortcut="Ctrl+Y" disabled={redoStack.length === 0} onClick={() => void handleRedo()} />
+          <MenuDivider />
+          <MenuItem
+            label={`Шкала температур: ${doc?.project.temperature_scale === "Kelvin" ? "Переключить в °C" : "Переключить в K"}`}
+            disabled={!doc}
+            onClick={() =>
+              handleUpdateDocument((d) => ({
+                ...d,
+                project: {
+                  ...d.project,
+                  temperature_scale: d.project.temperature_scale === "Kelvin" ? "Celsius" : "Kelvin",
+                },
+              }))
+            }
+          />
+          <MenuItem
+            label="Очистить все теплообменники сети"
+            disabled={!doc || doc.exchangers.length === 0}
+            onClick={() => handleUpdateDocument((d) => ({ ...d, exchangers: [], splits: [] }))}
+          />
+        </>
+      );
+    }
+    if (cat === "view") {
+      return (
+        <>
+          <MenuItem label="Проводник проекта (слева)" checked={showLeftDock} onClick={() => setShowLeftDock((v) => !v)} />
+          <MenuItem
+            label="Инспектор свойств (справа)"
+            checked={showRightDock && rightDockTab === "inspector"}
+            onClick={() => {
+              setShowRightDock(true);
+              setRightDockTab("inspector");
+            }}
+          />
+          <MenuItem
+            label="ИИ-ассистент Hitori AI"
+            shortcut="Ctrl+I"
+            checked={showRightDock && rightDockTab === "ai"}
+            onClick={toggleAiDrawer}
+          />
+          <MenuItem label="Нижняя панель таблиц" checked={showBottomDock} onClick={() => setShowBottomDock((v) => !v)} />
+          <MenuDivider />
+          <MenuItem label="Разделение экрана (Split View)" checked={splitView} onClick={() => setSplitView((v) => !v)} />
+          <MenuItem label="Шины утилит на сетке" shortcut="Shift+M" checked={showUtilitiesOnGrid} onClick={() => setShowUtilitiesOnGrid((v) => !v)} />
+          <MenuItem label="Формат сеточной диаграммы…" onClick={() => setModal({ kind: "gridFormat" })} />
+          <MenuDivider />
+          <MenuItem
+            label={theme === "light" ? "Тёмная тема (Graphite Dark)" : "Светлая тема (Engineering Paper)"}
+            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+          />
+        </>
+      );
+    }
+    if (cat === "streams") {
+      return (
+        <>
+          <MenuItem
+            label="Добавить поток (мастер ввода)…"
+            shortcut="Ctrl+D"
+            disabled={!doc}
+            onClick={() => setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })}
+          />
+          <MenuItem label="Быстро добавить горячий поток" disabled={!doc} onClick={() => handleAddStream(true)} />
+          <MenuItem label="Быстро добавить холодный поток" disabled={!doc} onClick={() => handleAddStream(false)} />
+          <MenuDivider />
+          <MenuItem
+            label="Мастер оценки коэффициента h (10 формул)…"
+            disabled={!doc || doc.project.streams.length === 0}
+            onClick={() =>
+              setModal({
+                kind: "htc",
+                streamId: selected.kind === "stream" ? selected.id : firstStreamId,
+              })
+            }
+          />
+          <MenuItem label="Зоны целостности (Integrity Areas)…" disabled={!doc} onClick={() => setModal({ kind: "areas" })} />
+        </>
+      );
+    }
+    if (cat === "hen") {
+      return (
+        <>
+          <MenuItem
+            label="Новый теплообменник (Dialog 138)…"
+            shortcut="Ctrl+H"
+            disabled={!analysis}
+            onClick={() => setModal({ kind: "exchangerSpec", exchangerId: null })}
+          />
+          <MenuItem
+            label="Инструмент «Соединить ТО»"
+            checked={toolMode === "connect"}
+            onClick={() => {
+              setActiveTab("grid");
+              setToolMode("connect");
+            }}
+          />
+          <MenuItem
+            label="Инструмент «Разветвить поток (Сплит)»"
+            checked={toolMode === "split"}
+            onClick={() => {
+              setActiveTab("grid");
+              setToolMode("split");
+            }}
+          />
+          <MenuDivider />
+          <MenuItem label="Помощник реализуемости на пинче (PDM)…" disabled={!analysis} onClick={() => setModal({ kind: "feasibility" })} />
+          <MenuItem
+            label="Поверочный тепловой расчёт (НПЗ)…"
+            disabled={!doc || doc.exchangers.length === 0}
+            onClick={() =>
+              setModal({
+                kind: "thermal",
+                exchangerId: selected.kind === "exchanger" ? selected.id : firstExchangerId,
+              })
+            }
+          />
+          <MenuItem label="Мастер стоимости (CEPCI) и Ланг…" disabled={!analysis} onClick={() => setModal({ kind: "cost", targetStreamId: null })} />
+        </>
+      );
+    }
+    if (cat === "charts") {
+      return (
+        <>
+          <MenuItem label="Сетка теплообменников (Grid)" shortcut="Ctrl+T" checked={activeTab === "grid"} onClick={() => setActiveTab("grid")} />
+          <MenuItem label="Составные кривые (CC)" shortcut="Shift+C" checked={activeTab === "composite"} onClick={() => setActiveTab("composite")} />
+          <MenuItem label="Большая составная кривая (БСК)" shortcut="Shift+G" checked={activeTab === "gcc"} onClick={() => setActiveTab("gcc")} />
+          <MenuItem label="Тепловой каскад (PTA)" shortcut="Ctrl+M" checked={activeTab === "cascade"} onClick={() => setActiveTab("cascade")} />
+          <MenuItem label="График движущих сил (DFP)" checked={activeTab === "dfp"} onClick={() => setActiveTab("dfp")} />
+          <MenuDivider />
+          <MenuItem label="Супертаргетинг (оптимум ΔTmin)" checked={activeTab === "supertarget"} onClick={() => setActiveTab("supertarget")} />
+          <MenuItem label="Эксергетический анализ" shortcut="Ctrl+E" checked={activeTab === "exergy"} onClick={() => setActiveTab("exergy")} />
+          <MenuItem label="Реконструкция сети (Retrofit)" checked={activeTab === "retrofit"} onClick={() => setActiveTab("retrofit")} />
+          <MenuItem label="Чувствительность, Plus/Minus" checked={activeTab === "sensitivity"} onClick={() => setActiveTab("sensitivity")} />
+          <MenuDivider />
+          <MenuItem label="More Plots — конструктор X / Y…" disabled={!analysis} onClick={() => setModal({ kind: "morePlots" })} />
+        </>
+      );
+    }
+    return (
+      <>
+        <MenuItem label="О программе Hitori v0.5.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+      </>
+    );
+  };
 
   return (
     <div
       className="w-screen h-screen flex flex-col overflow-hidden"
       style={{ background: "var(--bg-chrome)", color: "var(--text-main)" }}
     >
-      {/* ===================== 1. DESKTOP MENU BAR (26px) ===================== */}
-      <div
-        ref={menuRef}
-        className="no-print h-[26px] shrink-0 px-2 border-b flex items-center justify-between"
-        style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
-      >
-        <div className="flex items-center gap-0.5">
-          <span className="inline-flex items-center gap-1.5 mr-2 select-none">
-            <img src="/logo.svg" alt="Hitori" className="w-4 h-4 rounded-[3px]" />
-            <span className="font-bold text-[12px] tracking-tight" style={{ color: "var(--text-main)" }}>
-              Hitori
-            </span>
-          </span>
-
-          {renderMenuButton(
-            "file",
-            "Файл",
-            <>
-              <MenuItem label="Новый пустой проект…" shortcut="Ctrl+N" onClick={() => setModal({ kind: "newProject" })} />
-              <MenuItem label="Новый демо-проект (4 потока)" onClick={() => void handleNewDemo()} />
-              <MenuDivider />
-              <MenuItem label="Открыть (.int / .hitori.json / .hint.json)…" shortcut="Ctrl+O" onClick={() => void handleOpenFile()} />
-              <MenuItem label="Сохранить проект" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
-              <MenuItem label="Сохранить проект как…" shortcut="Ctrl+Shift+S" disabled={!analysis} onClick={() => void handleSaveProjectAs()} />
-              <MenuItem label="Экспорт в HINT 2.2 (*.int)…" shortcut="Ctrl+Shift+E" disabled={!analysis} onClick={() => void handleExportInt()} />
-              {recentFiles.length > 0 && (
-                <>
-                  <MenuDivider />
-                  <div className="px-3 py-0.5 text-[10px] font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
-                    Недавние файлы
-                  </div>
-                  {recentFiles.slice(0, 6).map((rf) => (
-                    <MenuItem
-                      key={rf.path}
-                      label={rf.name.length > 28 ? `${rf.name.slice(0, 27)}…` : rf.name}
-                      shortcut={rf.openedAt}
-                      onClick={() => void handleOpenPath(rf.path)}
-                    />
-                  ))}
-                  <MenuItem
-                    label="Очистить список недавних"
+      {!analysis ? (
+        <div className="flex-1 canvas-paper-grid flex items-center justify-center p-6">
+          <div className="flex flex-col items-center gap-3">
+            <img src="/logo.svg" alt="Hitori" className="w-9 h-9 rounded-xl shadow-xs" />
+            <div className="text-[12.5px] font-medium" style={{ color: "var(--text-muted)" }}>
+              {busyMsg ?? "Инициализация инженерного ядра hint-core…"}
+            </div>
+            {errorMsg && (
+              <div
+                className="px-3 py-1.5 rounded-lg border text-[11.5px]"
+                style={{ background: "var(--hot-soft)", borderColor: "var(--hot)", color: "var(--danger)" }}
+              >
+                {errorMsg}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : isLaunchScreen ? (
+        /* ===================== SOLO LAUNCH SCREEN (ONLY WELCOME CARD) ===================== */
+        <div className="no-print flex-1 canvas-paper-grid flex flex-col items-center justify-center p-6 overflow-y-auto">
+          <div className="w-full max-w-[560px] space-y-3">
+            {/* Optional Autosave Recovery Card */}
+            {recoveryDraft && (
+              <div
+                className="px-4 py-2.5 rounded-xl border text-[11.5px] flex items-center justify-between gap-3"
+                style={{
+                  background: "var(--pinch-soft)",
+                  borderColor: "var(--pinch)",
+                  color: "var(--text-main)",
+                }}
+              >
+                <span className="min-w-0 truncate">
+                  Найдена автокопия «<b>{recoveryDraft.document.title}</b>» ({recoveryDraft.savedAt})
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    className="cad-btn cad-btn-primary h-7 text-[11px]"
                     onClick={() => {
-                      setRecentFiles([]);
+                      setEnteredWorkbench(true);
+                      void commitDocument(recoveryDraft.document, { pushUndo: false, markDirty: true });
+                      setRecoveryDraft(null);
+                    }}
+                  >
+                    Восстановить
+                  </button>
+                  <button
+                    type="button"
+                    className="cad-btn h-7 text-[11px]"
+                    onClick={() => {
                       try {
-                        localStorage.removeItem(RECENT_FILES_KEY);
+                        localStorage.removeItem(AUTOSAVE_DOC_KEY);
                       } catch {
                         // ignore
                       }
+                      setRecoveryDraft(null);
                     }}
-                  />
-                </>
-              )}
-              <MenuDivider />
-              <MenuItem label="Инженерный отчёт (HTML / MD)…" disabled={!analysis} onClick={() => setModal({ kind: "report" })} />
-              <MenuItem label="Печать текущей схемы / графика…" shortcut="Ctrl+P" disabled={!analysis} onClick={() => window.print()} />
-              <MenuDivider />
-              <MenuItem label="Автосохранение: Выкл" checked={autosaveMinutes === 0} onClick={() => setAutosaveMinutes(0)} />
-              <MenuItem label="Автосохранение: каждые 1 мин" checked={autosaveMinutes === 1} onClick={() => setAutosaveMinutes(1)} />
-              <MenuItem label="Автосохранение: каждые 2 мин" checked={autosaveMinutes === 2} onClick={() => setAutosaveMinutes(2)} />
-              <MenuItem label="Автосохранение: каждые 5 мин" checked={autosaveMinutes === 5} onClick={() => setAutosaveMinutes(5)} />
-            </>
-          )}
+                  >
+                    Отклонить
+                  </button>
+                </div>
+              </div>
+            )}
 
-          {renderMenuButton(
-            "edit",
-            "Правка",
-            <>
-              <MenuItem label="Отменить" shortcut="Ctrl+Z" disabled={undoStack.length === 0} onClick={() => void handleUndo()} />
-              <MenuItem label="Повторить" shortcut="Ctrl+Y" disabled={redoStack.length === 0} onClick={() => void handleRedo()} />
-              <MenuDivider />
-              <MenuItem
-                label={`Шкала температур: ${doc?.project.temperature_scale === "Kelvin" ? "Переключить в °C" : "Переключить в K"}`}
-                disabled={!doc}
-                onClick={() =>
-                  handleUpdateDocument((d) => ({
-                    ...d,
-                    project: {
-                      ...d.project,
-                      temperature_scale:
-                        d.project.temperature_scale === "Kelvin" ? "Celsius" : "Kelvin",
-                    },
-                  }))
-                }
-              />
-              <MenuItem
-                label="Очистить все теплообменники сети"
-                disabled={!doc || doc.exchangers.length === 0}
-                onClick={() =>
-                  handleUpdateDocument((d) => ({ ...d, exchangers: [], splits: [] }))
-                }
-              />
-            </>
-          )}
+            {/* Optional Error Card */}
+            {errorMsg && (
+              <div
+                className="px-4 py-2 rounded-xl border text-[11.5px] flex items-center justify-between gap-2"
+                style={{ background: "var(--hot-soft)", borderColor: "var(--hot)", color: "var(--danger)" }}
+              >
+                <span>{errorMsg}</span>
+                <button
+                  type="button"
+                  className="cad-btn-ghost w-6 h-6 justify-center px-0"
+                  onClick={() => setErrorMsg(null)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
 
-          {renderMenuButton(
-            "view",
-            "Вид",
-            <>
-              <MenuItem label="Проводник проекта (слева)" checked={showLeftDock} onClick={() => setShowLeftDock((v) => !v)} />
-              <MenuItem label="Инспектор свойств (справа)" checked={showRightDock && rightDockTab === "inspector"} onClick={() => { setShowRightDock(true); setRightDockTab("inspector"); }} />
-              <MenuItem label="ИИ-ассистент Hitori AI" shortcut="Ctrl+I" checked={showRightDock && rightDockTab === "ai"} onClick={toggleAiDrawer} />
-              <MenuItem label="Нижняя панель таблиц" checked={showBottomDock} onClick={() => setShowBottomDock((v) => !v)} />
-              <MenuDivider />
-              <MenuItem label="Разделение экрана (Split View)" checked={splitView} onClick={() => setSplitView((v) => !v)} />
-              <MenuItem label="Показывать шины утилит на сетке" shortcut="Shift+M" checked={showUtilitiesOnGrid} onClick={() => setShowUtilitiesOnGrid((v) => !v)} />
-              <MenuItem label="Формат сеточной диаграммы (Grid Format)…" onClick={() => setModal({ kind: "gridFormat" })} />
-              <MenuDivider />
-              <MenuItem
-                label={theme === "light" ? "Тёмная тема (Graphite Dark)" : "Светлая тема (Engineering Paper)"}
-                onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-              />
-            </>
-          )}
-
-          {renderMenuButton(
-            "streams",
-            "Потоки",
-            <>
-              <MenuItem
-                label="Добавить поток (мастер ввода)…"
-                shortcut="Ctrl+D"
-                disabled={!doc}
-                onClick={() => setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })}
-              />
-              <MenuItem label="Быстро добавить горячий поток" disabled={!doc} onClick={() => handleAddStream(true)} />
-              <MenuItem label="Быстро добавить холодный поток" disabled={!doc} onClick={() => handleAddStream(false)} />
-              <MenuDivider />
-              <MenuItem
-                label="Мастер оценки коэффициента h (10 формул)…"
-                disabled={!doc || doc.project.streams.length === 0}
-                onClick={() =>
-                  setModal({
-                    kind: "htc",
-                    streamId: selected.kind === "stream" ? selected.id : firstStreamId,
-                  })
-                }
-              />
-              <MenuItem label="Зоны целостности (Integrity Areas)…" disabled={!doc} onClick={() => setModal({ kind: "areas" })} />
-            </>
-          )}
-
-          {renderMenuButton(
-            "hen",
-            "Теплообменники",
-            <>
-              <MenuItem
-                label="Новый теплообменник (Спецификация HINT Dialog 138)…"
-                shortcut="Ctrl+H"
-                disabled={!analysis}
-                onClick={() => setModal({ kind: "exchangerSpec", exchangerId: null })}
-              />
-              <MenuItem
-                label="Инструмент «Соединить ТО» на сетке"
-                checked={toolMode === "connect"}
-                onClick={() => {
-                  setActiveTab("grid");
-                  setToolMode("connect");
-                }}
-              />
-              <MenuItem
-                label="Инструмент «Разветвить поток (Сплит)»"
-                checked={toolMode === "split"}
-                onClick={() => {
-                  setActiveTab("grid");
-                  setToolMode("split");
-                }}
-              />
-              <MenuDivider />
-              <MenuItem label="Помощник реализуемости на пинче (PDM)…" disabled={!analysis} onClick={() => setModal({ kind: "feasibility" })} />
-              <MenuItem
-                label="Поверочный тепловой расчёт (методика НПЗ)…"
-                disabled={!doc || doc.exchangers.length === 0}
-                onClick={() =>
-                  setModal({
-                    kind: "thermal",
-                    exchangerId: selected.kind === "exchanger" ? selected.id : firstExchangerId,
-                  })
-                }
-              />
-              <MenuItem
-                label="Мастер стоимости (CEPCI) и Коэффициент Ланга…"
-                disabled={!analysis}
-                onClick={() => setModal({ kind: "cost", targetStreamId: null })}
-              />
-            </>
-          )}
-
-          {renderMenuButton(
-            "charts",
-            "Диаграммы",
-            <>
-              <MenuItem label="Сетка теплообменников (Grid Diagram)" shortcut="Ctrl+T" checked={activeTab === "grid"} onClick={() => setActiveTab("grid")} />
-              <MenuItem label="Составные кривые (Composite Curves)" shortcut="Shift+C" checked={activeTab === "composite"} onClick={() => setActiveTab("composite")} />
-              <MenuItem label="Большая составная кривая (БСК / GCC)" shortcut="Shift+G" checked={activeTab === "gcc"} onClick={() => setActiveTab("gcc")} />
-              <MenuItem label="Тепловой каскад (PTA)" shortcut="Ctrl+M" checked={activeTab === "cascade"} onClick={() => setActiveTab("cascade")} />
-              <MenuItem label="График движущих сил (DFP)" checked={activeTab === "dfp"} onClick={() => setActiveTab("dfp")} />
-              <MenuDivider />
-              <MenuItem label="Супертаргетинг (оптимум ΔTmin)" checked={activeTab === "supertarget"} onClick={() => setActiveTab("supertarget")} />
-              <MenuItem label="Эксергетический анализ" shortcut="Ctrl+E" checked={activeTab === "exergy"} onClick={() => setActiveTab("exergy")} />
-              <MenuItem label="Реконструкция сети (Retrofit A–E)" checked={activeTab === "retrofit"} onClick={() => setActiveTab("retrofit")} />
-              <MenuItem label="Чувствительность, Plus/Minus и Возмущения" checked={activeTab === "sensitivity"} onClick={() => setActiveTab("sensitivity")} />
-              <MenuDivider />
-              <MenuItem label="More Plots — конструктор графиков X / Y…" disabled={!analysis} onClick={() => setModal({ kind: "morePlots" })} />
-            </>
-          )}
-
-          {renderMenuButton(
-            "help",
-            "Справка",
-            <>
-              <MenuItem label="О программе Hitori v0.5.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 text-[11px]" style={{ color: "var(--text-secondary)" }}>
-          <span className="truncate max-w-[340px]">
-            {doc ? doc.title : "Загрузка…"}
-            {dirty ? " •" : ""}
-          </span>
-          {doc && doc.active_integrity_area_ids.length > 0 && (
-            <span
-              className="px-1.5 py-0.2 rounded-xs text-[10px] font-semibold"
-              style={{ background: "var(--pinch-soft)", color: "var(--pinch)" }}
+            {/* Main Centered Launch Card */}
+            <div
+              className="w-full border rounded-2xl overflow-hidden"
+              style={{
+                background: "var(--bg-paper)",
+                borderColor: "var(--border)",
+                boxShadow: "var(--shadow-popover)",
+              }}
             >
-              Фильтр зон: {doc.active_integrity_area_ids.length}
-            </span>
-          )}
-        </div>
-      </div>
+              {/* Subtle AI-Studio Ambient Gradient Header */}
+              <div
+                className="px-6 pt-6 pb-5 space-y-2 border-b"
+                style={{ background: "var(--bg-hero-glow)", borderColor: "var(--border-subtle)" }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <img src="/logo.svg" alt="Hitori" className="w-8 h-8 rounded-lg shadow-xs" />
+                    <div>
+                      <div
+                        className="text-[16px] font-semibold tracking-tight"
+                        style={{ color: "var(--text-main)" }}
+                      >
+                        {doc?.title || "Новый проект"}
+                      </div>
+                      <div className="text-[11px] flex items-center gap-2" style={{ color: "var(--text-muted)" }}>
+                        <span>
+                          ΔT<sub>min</sub> ={" "}
+                          <b className="num" style={{ color: "var(--text-secondary)" }}>
+                            {doc?.project.dt_min ?? 10} K
+                          </b>
+                        </span>
+                        <span>·</span>
+                        <span>
+                          Утилит:{" "}
+                          <b className="num" style={{ color: "var(--text-secondary)" }}>
+                            {doc?.utilities.length ?? 0}
+                          </b>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="cad-btn-ghost w-7 h-7 justify-center px-0 shrink-0"
+                    onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                    title={theme === "light" ? "Тёмная тема (Graphite Dark)" : "Светлая тема (Engineering Paper)"}
+                  >
+                    {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
+                  </button>
+                </div>
+                <p className="text-[12px] leading-relaxed pt-1" style={{ color: "var(--text-secondary)" }}>
+                  Добавьте первый технологический поток или откройте готовый файл — сетка ТО, точка пинча,
+                  составные кривые и целевые затраты рассчитаются мгновенно.
+                </p>
+              </div>
 
-      {/* ===================== 2. MAIN CAD TOOLBAR (36px) ===================== */}
-      <div
-        className="no-print h-[36px] shrink-0 px-2 border-b flex items-center justify-between gap-2 overflow-x-auto"
-        style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+              <div className="p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    className="cad-btn cad-btn-primary h-9 justify-center text-[12px] rounded-lg"
+                    onClick={() => setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })}
+                  >
+                    <Plus size={14} /> Добавить поток…
+                  </button>
+                  <button
+                    type="button"
+                    className="cad-btn h-9 justify-center text-[12px] rounded-lg"
+                    onClick={() => setModal({ kind: "newProject" })}
+                  >
+                    <FilePlus2 size={14} style={{ color: "var(--accent)" }} /> Мастер проекта…
+                  </button>
+                  <button
+                    type="button"
+                    className="cad-btn h-8 justify-center text-[11.5px] rounded-lg"
+                    onClick={() => void handleOpenFile()}
+                  >
+                    <FolderOpen size={13} style={{ color: "var(--text-muted)" }} /> Открыть .hitori / .int
+                  </button>
+                  <button
+                    type="button"
+                    className="cad-btn h-8 justify-center text-[11.5px] rounded-lg"
+                    onClick={() => void handleNewDemo()}
+                  >
+                    <Sparkles size={13} style={{ color: "var(--accent)" }} /> Демо-проект (4 потока)
+                  </button>
+                </div>
+
+                {recentFiles.length > 0 && (
+                  <div className="pt-3 border-t space-y-1.5" style={{ borderColor: "var(--border-subtle)" }}>
+                    <div
+                      className="text-[10.5px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Clock size={11} /> Недавние файлы
+                    </div>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {recentFiles.slice(0, 5).map((rf) => (
+                        <button
+                          key={rf.path}
+                          type="button"
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg border text-[11.5px] flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                          style={{
+                            background: "var(--bg-panel)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-main)",
+                          }}
+                          onClick={() => void handleOpenPath(rf.path)}
+                          title={rf.path}
+                        >
+                          <span className="truncate font-medium">
+                            {rf.name}{" "}
+                            {rf.title && rf.title !== rf.name && (
+                              <span style={{ color: "var(--text-muted)" }}>— {rf.title}</span>
+                            )}
+                          </span>
+                          <span className="text-[10px] shrink-0 num" style={{ color: "var(--text-muted)" }}>
+                            {rf.openedAt}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className="pt-3 border-t flex items-center justify-between gap-3 text-[11px]"
+                  style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+                >
+                  <span>Нужен табличный ввод или вставка из Excel?</span>
+                  <button
+                    type="button"
+                    className="cad-btn-ghost h-6 px-2 text-[11px] font-medium shrink-0"
+                    style={{ color: "var(--accent)" }}
+                    onClick={() => setEnteredWorkbench(true)}
+                  >
+                    <span>Открыть рабочую станцию</span>
+                    <ArrowRight size={12} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+      {/* ===================== 1. UNIFIED STUDIO HEADER (44px) ===================== */}
+      <header
+        ref={menuRef}
+        className="no-print studio-header h-[44px] shrink-0 px-2.5 border-b flex items-center justify-between gap-2 z-30"
+        style={{ borderColor: "var(--border)" }}
       >
-        <div className="flex items-center gap-1.5">
-          <button
-            className="cad-btn cad-btn-primary"
-            onClick={() => setModal({ kind: "newProject" })}
-            title="Создать новый проект с нуля (Ctrl+N)"
-          >
-            <FilePlus2 size={13} /> Новый
-          </button>
-          <button
-            className="cad-btn"
-            disabled={!analysis}
-            onClick={() => setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })}
-            title="Добавить технологический поток вручную (мастер)"
-          >
-            <Plus size={13} /> Поток
-          </button>
-          <button className="cad-btn" onClick={() => void handleOpenFile()} title="Открыть .int или .hitori.json (Ctrl+O)">
-            <FolderOpen size={13} /> Открыть
-          </button>
+        {/* Left Cluster: Brand + Unified Menu + Quick Save/Undo/Redo + Project Title */}
+        <div className="flex items-center gap-1 min-w-0">
+          <div className="flex items-center gap-1.5 pr-1 shrink-0 select-none">
+            <img src="/logo.svg" alt="Hitori" className="w-[20px] h-[20px] rounded-[5px] shadow-2xs" />
+            <span className="font-semibold text-[13px] tracking-tight" style={{ color: "var(--text-main)" }}>
+              Hitori
+            </span>
+          </div>
 
-          {samples.length > 0 && (
-            <select
-              className="cad-input max-w-[175px]"
-              value={selectedSamplePath}
-              onChange={(e) => void handleLoadSample(e.target.value)}
-              title="Быстрая загрузка примеров HINT (*.int)"
+          {/* Categorized App Menu Popover */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              className={`cad-btn-ghost h-7 px-2 ${openMenu === "app" ? "cad-btn-ghost-active" : ""}`}
+              onClick={() => setOpenMenu((m) => (m === "app" ? null : "app"))}
+              title="Главное меню приложения"
             >
-              <option value="">Примеры HINT…</option>
-              {samples.map((s) => (
-                <option key={s.path} value={s.path}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          )}
+              <Menu size={13} />
+              <span>Меню</span>
+              <ChevronDown size={12} style={{ color: "var(--text-muted)" }} />
+            </button>
 
-          <button className="cad-btn" onClick={() => void handleSaveProject()} disabled={!analysis} title="Сохранить проект (Ctrl+S)">
-            <Save size={13} />
-          </button>
+            {openMenu === "app" && (
+              <div className="studio-popover absolute left-0 top-full mt-1.5 rounded-xl z-50 flex overflow-hidden min-w-[440px] max-w-[92vw]">
+                {/* Left Categories Rail */}
+                <div
+                  className="w-[146px] p-1.5 border-r space-y-0.5 shrink-0"
+                  style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                >
+                  {APP_MENU_CATEGORIES.map((c) => {
+                    const active = appMenuCat === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onMouseEnter={() => setAppMenuCat(c.id)}
+                        onClick={() => setAppMenuCat(c.id)}
+                        className="w-full px-2.5 py-1.5 rounded-md text-left text-[11.5px] font-medium flex items-center justify-between transition-colors cursor-pointer"
+                        style={{
+                          background: active ? "var(--bg-paper)" : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                          boxShadow: active ? "0 1px 2px rgba(15,23,42,0.06)" : "none",
+                        }}
+                      >
+                        <span>{c.label}</span>
+                        <span className="text-[10px]" style={{ opacity: active ? 1 : 0.35 }}>›</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {/* Right Category Items */}
+                <div className="flex-1 p-1.5 max-h-[72vh] overflow-y-auto min-w-[270px]">
+                  {renderAppMenuContent(appMenuCat)}
+                </div>
+              </div>
+            )}
+          </div>
 
-          <span className="w-[1px] h-4 mx-0.5" style={{ background: "var(--border)" }} />
+          <span className="h-4 w-px mx-0.5 shrink-0" style={{ background: "var(--border)" }} />
 
+          {/* Quick File & History Actions */}
           <button
-            className="cad-btn"
+            type="button"
+            className="cad-btn-ghost h-7 w-7 justify-center px-0 relative shrink-0"
+            onClick={() => void handleSaveProject()}
+            disabled={!analysis}
+            title="Сохранить проект (Ctrl+S)"
+          >
+            <Save size={13} />
+            {dirty && (
+              <span
+                className="w-1.5 h-1.5 rounded-full absolute top-1 right-1"
+                style={{ background: "var(--accent)" }}
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            className="cad-btn-ghost h-7 w-7 justify-center px-0 shrink-0"
             onClick={() => void handleUndo()}
             disabled={undoStack.length === 0}
             title={`Отменить (Ctrl+Z) · шагов: ${undoStack.length}`}
@@ -1735,7 +2010,8 @@ export function App() {
             <Undo2 size={13} />
           </button>
           <button
-            className="cad-btn"
+            type="button"
+            className="cad-btn-ghost h-7 w-7 justify-center px-0 shrink-0"
             onClick={() => void handleRedo()}
             disabled={redoStack.length === 0}
             title={`Повторить (Ctrl+Y) · шагов: ${redoStack.length}`}
@@ -1743,18 +2019,124 @@ export function App() {
             <Redo2 size={13} />
           </button>
 
-          <span className="w-[1px] h-4 mx-0.5" style={{ background: "var(--border)" }} />
+          <span className="h-4 w-px mx-0.5 hidden lg:inline-block shrink-0" style={{ background: "var(--border)" }} />
 
-          {/* ΔTmin Quick Control + 1-click Optimize */}
-          <div className="flex items-center gap-1">
-            <span className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
-              ΔT<sub>min</sub>:
+          {/* Compact Project Title */}
+          <div className="hidden lg:flex items-center gap-1.5 min-w-0">
+            <span
+              className="text-[11.5px] font-medium truncate max-w-[140px] xl:max-w-[210px]"
+              style={{ color: "var(--text-secondary)" }}
+              title={currentFilePath ?? doc?.title ?? ""}
+            >
+              {doc ? doc.title : "Загрузка…"}
+            </span>
+            {doc && doc.active_integrity_area_ids.length > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
+                style={{ background: "var(--pinch-soft)", color: "var(--pinch)" }}
+              >
+                Зоны: {doc.active_integrity_area_ids.length}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Center Cluster: Segmented View Switcher + Clean Overflow Menu */}
+        <nav
+          aria-label="Представления"
+          className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0"
+          style={{ background: "var(--bg-segmented)", borderColor: "var(--border-subtle)" }}
+        >
+          {PRIMARY_TABS.map((id) => {
+            const t = TABS.find((x) => x.id === id)!;
+            const isAct = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className="h-[26px] px-2.5 rounded-md text-[11.5px] flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer"
+                style={{
+                  background: isAct ? "var(--bg-paper)" : "transparent",
+                  color: isAct ? "var(--text-main)" : "var(--text-secondary)",
+                  fontWeight: isAct ? 600 : 500,
+                  boxShadow: isAct ? "0 1px 2px rgba(15, 23, 42, 0.08)" : "none",
+                }}
+                title={t.label}
+              >
+                <span style={{ color: isAct ? "var(--accent)" : "var(--text-muted)" }}>{t.icon}</span>
+                <span className="hidden 2xl:inline">{t.label}</span>
+                <span className="2xl:hidden">{t.short}</span>
+              </button>
+            );
+          })}
+
+          {/* Overflow Views Dropdown ("Ещё ▾") */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === "views" ? null : "views"))}
+              className="h-[26px] px-2 rounded-md text-[11.5px] flex items-center gap-1 transition-all whitespace-nowrap cursor-pointer"
+              style={{
+                background: activeOverflowTab || openMenu === "views" ? "var(--bg-paper)" : "transparent",
+                color: activeOverflowTab ? "var(--accent)" : "var(--text-secondary)",
+                fontWeight: activeOverflowTab ? 600 : 500,
+                boxShadow: activeOverflowTab ? "0 1px 2px rgba(15, 23, 42, 0.08)" : "none",
+              }}
+              title="Супертаргетинг, Эксергия, Реконструкция, Чувствительность, More Plots"
+            >
+              {activeOverflowTab ? (
+                <>
+                  {activeOverflowTab.icon}
+                  <span>{activeOverflowTab.short}</span>
+                </>
+              ) : (
+                <span>Ещё</span>
+              )}
+              <ChevronDown size={12} style={{ color: "var(--text-muted)" }} />
+            </button>
+
+            {openMenu === "views" && (
+              <div className="studio-popover absolute right-0 top-full mt-1.5 w-[235px] p-1.5 rounded-xl z-50">
+                {OVERFLOW_TABS.map((id) => {
+                  const t = TABS.find((x) => x.id === id)!;
+                  return (
+                    <MenuItem
+                      key={id}
+                      label={t.label}
+                      checked={activeTab === id}
+                      onClick={() => setActiveTab(id)}
+                    />
+                  );
+                })}
+                <MenuDivider />
+                <MenuItem
+                  label="More Plots — конструктор X / Y…"
+                  disabled={!analysis}
+                  onClick={() => setModal({ kind: "morePlots" })}
+                />
+              </div>
+            )}
+          </div>
+        </nav>
+
+        {/* Right Cluster: ΔTmin Pill + Инструменты + Сплит + Тема + Hitori AI */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Compact ΔTmin + 1-click Optimize Pill */}
+          <div
+            className="flex items-center h-[28px] rounded-lg border px-1.5 gap-1 shrink-0"
+            style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+          >
+            <span className="text-[10.5px] font-medium pl-0.5" style={{ color: "var(--text-muted)" }}>
+              ΔT<sub>min</sub>
             </span>
             <input
               type="number"
               step="0.5"
               min="0.5"
-              className="cad-input w-[60px] num text-right"
+              aria-label="Минимальный температурный напор ΔTmin"
+              className="w-[42px] bg-transparent num text-right text-[11.5px] font-semibold outline-none"
+              style={{ color: "var(--text-main)" }}
               value={dtInput}
               onChange={(e) => setDtInput(e.target.value)}
               onBlur={handleApplyDtMin}
@@ -1762,116 +2144,159 @@ export function App() {
                 if (e.key === "Enter") handleApplyDtMin();
               }}
             />
-            <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-              K
-            </span>
+            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>K</span>
             <button
-              className="cad-btn cad-btn-primary"
+              type="button"
               disabled={!analysis || optimizing}
               onClick={() => void handleOptimizeDtMin()}
+              className="h-[20px] px-1.5 rounded-md text-[10.5px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+              style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
               title="Найти экономический оптимум ΔTmin (Супертаргетинг 2..60 K)"
             >
-              <Sparkles size={12} /> {optimizing ? "…" : "Оптимум"}
+              <Sparkles size={10} />
+              <span>{optimizing ? "…" : "Опт."}</span>
             </button>
           </div>
 
-          <span className="w-[1px] h-4 mx-0.5" style={{ background: "var(--border)" }} />
+          {/* Grouped Engineering Tools Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              disabled={!analysis}
+              className={`cad-btn h-[28px] px-2 ${openMenu === "tools" ? "cad-btn-active" : ""}`}
+              onClick={() => setOpenMenu((m) => (m === "tools" ? null : "tools"))}
+              title="Инженерные мастера, расчёты и примеры HINT"
+            >
+              <SlidersHorizontal size={12} style={{ color: "var(--text-muted)" }} />
+              <span className="hidden xl:inline">Мастера</span>
+              <ChevronDown size={11} style={{ color: "var(--text-muted)" }} />
+            </button>
 
-          {/* Engineering Wizards */}
-          <button
-            className="cad-btn"
-            disabled={!analysis}
-            onClick={() => setModal({ kind: "feasibility" })}
-            title="Помощник реализуемости на пинче (PDM)"
-          >
-            <GitBranch size={12} /> PDM
-          </button>
-          <button
-            className="cad-btn"
-            disabled={!analysis}
-            onClick={() => setModal({ kind: "cost", targetStreamId: null })}
-            title="Корреляции стоимости (CEPCI) и Коэффициент Ланга"
-          >
-            <DollarSign size={12} /> Цены / Ланг
-          </button>
-          <button
-            className="cad-btn"
-            disabled={!analysis}
-            onClick={() => setModal({ kind: "areas" })}
-            title="Зоны целостности (Integrity Areas)"
-          >
-            <Layers size={12} /> Зоны
-          </button>
-          <button
-            className="cad-btn"
-            disabled={!analysis}
-            onClick={() => setModal({ kind: "report" })}
-            title="Генератор инженерного отчёта HTML / Markdown"
-          >
-            <FileText size={12} /> Отчёт
-          </button>
-        </div>
+            {openMenu === "tools" && (
+              <div className="studio-popover absolute right-0 top-full mt-1.5 w-[260px] p-1.5 rounded-xl z-50">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                  Инженерные мастера
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setOpenMenu(null); setModal({ kind: "feasibility" }); }}
+                  className="w-full px-2.5 py-1.5 rounded-md text-left text-[11.5px] flex items-center gap-2 hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <GitBranch size={13} style={{ color: "var(--accent)" }} />
+                  <span>Реализуемость на пинче (PDM)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setOpenMenu(null); setModal({ kind: "cost", targetStreamId: null }); }}
+                  className="w-full px-2.5 py-1.5 rounded-md text-left text-[11.5px] flex items-center gap-2 hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <DollarSign size={13} style={{ color: "var(--recovery)" }} />
+                  <span>Цены (CEPCI) и Коэффициент Ланга</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setOpenMenu(null); setModal({ kind: "areas" }); }}
+                  className="w-full px-2.5 py-1.5 rounded-md text-left text-[11.5px] flex items-center gap-2 hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Layers size={13} style={{ color: "var(--pinch)" }} />
+                  <span>Зоны целостности (Integrity Areas)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setOpenMenu(null); setModal({ kind: "report" }); }}
+                  className="w-full px-2.5 py-1.5 rounded-md text-left text-[11.5px] flex items-center gap-2 hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <FileText size={13} style={{ color: "var(--text-secondary)" }} />
+                  <span>Инженерный отчёт (HTML / MD)</span>
+                </button>
+                <MenuDivider />
+                <MenuItem
+                  label="Мастер оценки коэффициента h…"
+                  disabled={!doc || doc.project.streams.length === 0}
+                  onClick={() =>
+                    setModal({
+                      kind: "htc",
+                      streamId: selected.kind === "stream" ? selected.id : firstStreamId,
+                    })
+                  }
+                />
+                <MenuItem
+                  label="Поверочный расчёт (методика НПЗ)…"
+                  disabled={!doc || doc.exchangers.length === 0}
+                  onClick={() =>
+                    setModal({
+                      kind: "thermal",
+                      exchangerId: selected.kind === "exchanger" ? selected.id : firstExchangerId,
+                    })
+                  }
+                />
+                {samples.length > 0 && (
+                  <>
+                    <MenuDivider />
+                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                      Примеры HINT (*.int)
+                    </div>
+                    <div className="max-h-36 overflow-y-auto">
+                      {samples.map((s) => (
+                        <MenuItem
+                          key={s.path}
+                          label={s.name}
+                          checked={selectedSamplePath === s.path}
+                          onClick={() => void handleLoadSample(s.path)}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
 
-        {/* Right Toolbar Controls: Split View, Docks, Theme */}
-        <div className="flex items-center gap-1">
+          {/* Split View Toggle */}
           <button
-            className={`cad-btn ${showRightDock && rightDockTab === "ai" ? "cad-btn-primary" : ""}`}
-            disabled={!analysis}
-            onClick={toggleAiDrawer}
-            title="ИИ-ассистент Hitori AI (Ctrl+I)"
-          >
-            <Sparkles size={13} /> ИИ
-          </button>
-          <button
-            className={`cad-btn ${splitView ? "cad-btn-active" : ""}`}
+            type="button"
+            className={`cad-btn-ghost h-[28px] px-2 ${splitView ? "cad-btn-ghost-active" : ""}`}
             onClick={() => setSplitView((v) => !v)}
             title="Сравнение двух диаграмм рядом (Split View)"
           >
-            <Columns2 size={13} /> Сплит
+            <Columns2 size={13} />
+            <span className="hidden xl:inline">Сплит</span>
           </button>
+
+          {/* Theme Toggle */}
           <button
-            className={`cad-btn ${showLeftDock ? "cad-btn-active" : ""}`}
-            onClick={() => setShowLeftDock((v) => !v)}
-            title="Проводник проекта"
-          >
-            <PanelLeft size={13} />
-          </button>
-          <button
-            className={`cad-btn ${showBottomDock ? "cad-btn-active" : ""}`}
-            onClick={() => setShowBottomDock((v) => !v)}
-            title="Нижняя панель таблиц и диагностики"
-          >
-            <PanelBottom size={13} />
-          </button>
-          <button
-            className={`cad-btn ${showRightDock ? "cad-btn-active" : ""}`}
-            onClick={() => setShowRightDock((v) => !v)}
-            title="Инспектор свойств и T–Q профиль"
-          >
-            <PanelRight size={13} />
-          </button>
-          <button
-            className="cad-btn"
+            type="button"
+            className="cad-btn-ghost h-[28px] w-[28px] justify-center px-0"
             onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-            title="Переключить тему (Светлая CAD / Тёмная)"
+            title={theme === "light" ? "Тёмная тема (Graphite Dark)" : "Светлая тема (Engineering Paper)"}
           >
             {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
           </button>
+
+          {/* Signature Gradient AI Pill CTA */}
           <button
-            className="cad-btn"
-            onClick={() => setModal({ kind: "about" })}
-            title="О программе и горячие клавиши"
+            type="button"
+            className="ai-pill-btn h-[28px]"
+            disabled={!analysis}
+            onClick={toggleAiDrawer}
+            title="ИИ-ассистент Hitori AI (Ctrl+I)"
+            style={
+              showRightDock && rightDockTab === "ai"
+                ? { boxShadow: "0 0 0 2px var(--accent-soft), 0 3px 12px -2px rgba(67,56,202,0.5)" }
+                : undefined
+            }
           >
-            <HelpCircle size={13} />
+            <Sparkles size={13} />
+            <span>Hitori AI</span>
           </button>
         </div>
-      </div>
+      </header>
 
       {/* External File Change Banner (MCP / Subscription AI live sync) */}
       {externalFileChanged && currentFilePath && (
         <div
-          className="no-print px-3 py-1 border-b text-[11.5px] flex items-center justify-between gap-2 shrink-0"
-          style={{ background: "var(--accent-soft)", borderColor: "var(--accent)", color: "var(--text-main)" }}
+          className="no-print px-3 py-1.5 border-b text-[11.5px] flex items-center justify-between gap-2 shrink-0"
+          style={{ background: "var(--bg-ai-subtle)", borderColor: "var(--accent)", color: "var(--text-main)" }}
         >
           <span>
             Файл <b>{currentFilePath.split(/[\\/]/).pop()}</b> обновлён на диске (например, через MCP-сервер{" "}
@@ -1903,7 +2328,7 @@ export function App() {
       {/* Autosave Crash-Recovery Banner */}
       {recoveryDraft && (
         <div
-          className="no-print px-3 py-1 border-b text-[11.5px] flex items-center justify-between gap-2 shrink-0"
+          className="no-print px-3 py-1.5 border-b text-[11.5px] flex items-center justify-between gap-2 shrink-0"
           style={{ background: "var(--pinch-soft)", borderColor: "var(--pinch)", color: "var(--text-main)" }}
         >
           <span>
@@ -1936,10 +2361,10 @@ export function App() {
         </div>
       )}
 
-      {/* Error / Busy Banner */}
+      {/* Error Banner */}
       {errorMsg && (
         <div
-          className="no-print px-3 py-1 border-b text-[11.5px] flex items-center justify-between shrink-0"
+          className="no-print px-3 py-1.5 border-b text-[11.5px] flex items-center justify-between shrink-0"
           style={{ background: "var(--hot-soft)", borderColor: "var(--hot)", color: "var(--danger)" }}
         >
           <span>{errorMsg}</span>
@@ -1949,76 +2374,160 @@ export function App() {
         </div>
       )}
 
-      {/* ===================== 3. MAIN WORKSPACE AREA ===================== */}
+      {/* ===================== 2. MAIN WORKSPACE AREA ===================== */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* LEFT DOCK: Project Explorer */}
-        {showLeftDock && analysis && (
-          <div className="no-print w-[228px] shrink-0 h-full overflow-hidden">
-            <ProjectExplorer
-              analysis={analysis}
-              selected={selected}
-              onSelect={setSelected}
-              onHighlightLoop={(loop) => {
-                setHighlightedPath(null);
-                setHighlightedLoop(loop);
-                setActiveTab("grid");
-              }}
-              onHighlightPath={(path) => {
-                setHighlightedLoop(null);
-                setHighlightedPath(path);
-                setActiveTab("grid");
-              }}
-              onToggleIntegrityArea={handleToggleIntegrityArea}
-            />
-          </div>
-        )}
-
-        {/* CENTER COLUMN: MDI Tabbed Canvas (+ optional Split View) + Bottom Dock */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          {/* Primary Tab Strip */}
-          <div
-            className="no-print h-[30px] shrink-0 px-1.5 border-b flex items-center justify-between gap-1 overflow-x-auto"
-            style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
-          >
-            <div className="flex items-center gap-0.5">
-              {TABS.map((t) => {
-                const isAct = activeTab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => setActiveTab(t.id)}
-                    className="px-2.5 py-1 text-[11.5px] font-medium rounded-t-xs border-x border-t flex items-center gap-1 transition-colors whitespace-nowrap"
-                    style={{
-                      background: isAct ? "var(--bg-paper)" : "transparent",
-                      borderColor: isAct ? "var(--border)" : "transparent",
-                      color: isAct ? "var(--accent)" : "var(--text-secondary)",
-                      marginBottom: isAct ? "-1px" : "0",
-                    }}
-                  >
-                    {t.icon}
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
+        {/* LEFT DOCK: Project Explorer (collapsible to slim 32px rail) */}
+        {analysis &&
+          (showLeftDock ? (
+            <div className="no-print w-[212px] shrink-0 h-full overflow-hidden">
+              <ProjectExplorer
+                analysis={analysis}
+                selected={selected}
+                onSelect={handleSelectEntity}
+                onHighlightLoop={(loop) => {
+                  setHighlightedPath(null);
+                  setHighlightedLoop(loop);
+                  setActiveTab("grid");
+                }}
+                onHighlightPath={(path) => {
+                  setHighlightedLoop(null);
+                  setHighlightedPath(path);
+                  setActiveTab("grid");
+                }}
+                onToggleIntegrityArea={handleToggleIntegrityArea}
+                onCollapse={() => setShowLeftDock(false)}
+                onOpenStreamEditor={() =>
+                  setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })
+                }
+                onQuickAddUtility={handleQuickAddUtility}
+                onOpenModal={(kind) => {
+                  if (kind === "cost") setModal({ kind: "cost", targetStreamId: null });
+                  else setModal({ kind });
+                }}
+              />
             </div>
+          ) : (
+            <aside
+              className="no-print w-[34px] shrink-0 border-r flex flex-col items-center py-2.5 gap-3"
+              style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+            >
+              <button
+                type="button"
+                className="cad-btn-ghost w-7 h-7 justify-center px-0"
+                onClick={() => setShowLeftDock(true)}
+                title="Открыть проводник проекта"
+              >
+                <PanelLeftOpen size={14} />
+              </button>
+              <span className="w-4 h-px" style={{ background: "var(--border)" }} />
+              <button
+                type="button"
+                onClick={() => setShowLeftDock(true)}
+                className="text-[10px] font-medium tracking-wider uppercase [writing-mode:vertical-rl] rotate-180 cursor-pointer hover:opacity-80"
+                style={{ color: "var(--text-muted)" }}
+                title="Показать проводник проекта"
+              >
+                Проводник
+              </button>
+            </aside>
+          ))}
 
-            {splitView && (
-              <div className="flex items-center gap-1.5 text-[11px] shrink-0 pr-1">
-                <span style={{ color: "var(--text-muted)" }}>Справа:</span>
-                <select
-                  className="cad-input text-[11px] py-0.5"
-                  value={secondaryTab}
-                  onChange={(e) => setSecondaryTab(e.target.value as MainTab)}
-                >
-                  {TABS.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+        {/* CENTER COLUMN: Single-Source KPI Strip + Canvas (+ Split View) + Bottom Dock */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {/* Single-Source-of-Truth Slim KPI Strip (only when project has streams) */}
+          {doc && doc.project.streams.length > 0 && pinch && targets && (
+            <div
+              className="no-print h-[32px] shrink-0 px-3 border-b flex items-center justify-between gap-3 text-[11px] overflow-x-auto no-scrollbar"
+              style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex items-center gap-3.5 shrink-0">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span style={{ color: "var(--text-muted)" }}>Пинч</span>
+                  <span
+                    className="num font-semibold px-1.5 py-0.5 rounded-md"
+                    style={{ background: "var(--pinch-soft)", color: "var(--pinch)" }}
+                  >
+                    {targets.t_pinch_hot !== null && targets.t_pinch_cold !== null
+                      ? `${targets.t_pinch_hot.toFixed(1)} | ${targets.t_pinch_cold.toFixed(1)} ${uT}`
+                      : "Пороговая"}
+                  </span>
+                </span>
+                <span className="h-3.5 w-px" style={{ background: "var(--border)" }} />
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span style={{ color: "var(--text-muted)" }}>Q<sub>H,min</sub></span>
+                  <b className="num" style={{ color: "var(--hot)" }}>
+                    {pinch.q_hot_min.toFixed(1)} кВт
+                  </b>
+                </span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span style={{ color: "var(--text-muted)" }}>Q<sub>C,min</sub></span>
+                  <b className="num" style={{ color: "var(--cold)" }}>
+                    {pinch.q_cold_min.toFixed(1)} кВт
+                  </b>
+                </span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span style={{ color: "var(--text-muted)" }}>A<sub>min</sub></span>
+                  <b className="num" style={{ color: "var(--text-main)" }}>
+                    {targets.area_min.toFixed(0)} / {targets.area_1_2.toFixed(0)} м²
+                  </b>
+                </span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span style={{ color: "var(--text-muted)" }}>N<sub>min</sub></span>
+                  <b className="num" style={{ color: "var(--text-main)" }}>
+                    {targets.units.n_min_mer} / {targets.shells_total}
+                  </b>
+                </span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span style={{ color: "var(--text-muted)" }}>TAC</span>
+                  <b className="num" style={{ color: "var(--accent)" }}>
+                    {Math.round(targets.total_annual_cost).toLocaleString("ru-RU")} $/год
+                  </b>
+                </span>
               </div>
-            )}
-          </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {baseline && henEval && (
+                  <span
+                    className="num px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                    style={{
+                      background:
+                        henEval.total_annual_cost <= baseline.totalAnnualCost + 0.5
+                          ? "var(--recovery-soft)"
+                          : "var(--hot-soft)",
+                      color:
+                        henEval.total_annual_cost <= baseline.totalAnnualCost + 0.5
+                          ? "var(--recovery)"
+                          : "var(--danger)",
+                    }}
+                    title="Разница полных годовых затрат TAC относительно зафиксированной базы"
+                  >
+                    ΔTAC: {henEval.total_annual_cost - baseline.totalAnnualCost >= 0 ? "+" : ""}
+                    {(henEval.total_annual_cost - baseline.totalAnnualCost).toFixed(0)} $/г
+                  </span>
+                )}
+                {rpa && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap"
+                    style={{ color: hasPinchPenalty ? "var(--danger)" : "var(--recovery)" }}
+                  >
+                    {hasPinchPenalty ? (
+                      <>
+                        <AlertTriangle size={12} />
+                        <span className="num">
+                          Штраф RPA +{Math.max(rpa.energy_penalty_kw, henEval?.total_cross_pinch_heat ?? 0).toFixed(1)} кВт
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={12} />
+                        <span>Без переноса через пинч</span>
+                      </>
+                    )}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Central Canvas (Single or Synchronized Split View) */}
           <div
@@ -2036,10 +2545,40 @@ export function App() {
                 </div>
                 {splitView && (
                   <div
-                    className="w-[46%] min-w-[340px] h-full border-l overflow-hidden"
+                    className="w-[46%] min-w-[340px] h-full border-l flex flex-col overflow-hidden"
                     style={{ borderColor: "var(--border)" }}
                   >
-                    {renderTabContent(secondaryTab)}
+                    <div
+                      className="no-print h-[30px] shrink-0 px-2.5 border-b flex items-center justify-between gap-2 text-[11px]"
+                      style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Columns2 size={12} style={{ color: "var(--accent)" }} />
+                        <span style={{ color: "var(--text-muted)" }}>Справа:</span>
+                        <select
+                          className="cad-input text-[11px] py-0.5"
+                          value={secondaryTab}
+                          onChange={(e) => setSecondaryTab(e.target.value as MainTab)}
+                        >
+                          {TABS.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        className="cad-btn-ghost w-6 h-6 justify-center px-0"
+                        onClick={() => setSplitView(false)}
+                        title="Закрыть Split View"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                    <div className="flex-1 min-h-0 overflow-hidden">
+                      {renderTabContent(secondaryTab)}
+                    </div>
                   </div>
                 )}
               </>
@@ -2059,7 +2598,7 @@ export function App() {
                 <BottomDock
                   analysis={analysis}
                   selected={selected}
-                  onSelect={setSelected}
+                  onSelect={handleSelectEntity}
                   onUpdateDocument={handleUpdateDocument}
                   onRemoveExchanger={handleRemoveExchanger}
                   onOpenStreamEditor={(streamId, initialIsHot) =>
@@ -2080,194 +2619,234 @@ export function App() {
                   baseline={baseline}
                   onPinBaseline={handlePinBaseline}
                   onClearBaseline={() => setBaseline(null)}
+                  onCollapse={() => setShowBottomDock(false)}
                 />
               </div>
             </>
           )}
         </div>
 
-        {/* RIGHT DOCK: Resizable Property Inspector + Hitori AI Assistant */}
-        {showRightDock && analysis && (
-          <>
-            <div
-              onMouseDown={onStartRightDrag}
-              className="no-print w-[4px] shrink-0 cursor-col-resize hover:bg-[var(--accent)] transition-colors"
-              style={{ background: "var(--border)" }}
-              title="Потяните, чтобы изменить ширину правой панели"
-            />
-            <div
-              style={{ width: `${rightWidth}px`, background: "var(--bg-panel)" }}
-              className="no-print shrink-0 h-full overflow-hidden flex flex-col"
-            >
-              {/* Right Dock Mode Tabs: Inspector vs Hitori AI */}
+        {/* RIGHT DOCK: Contextual 36px Edge Rail (Collapsed) OR Resizable Inspector + Hitori AI */}
+        {analysis &&
+          (showRightDock ? (
+            <>
               <div
-                className="flex items-center border-b shrink-0 text-[11px]"
-                style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+                onMouseDown={onStartRightDrag}
+                className="no-print w-[4px] shrink-0 cursor-col-resize hover:bg-[var(--accent)] transition-colors"
+                style={{ background: "var(--border-subtle)" }}
+                title="Потяните, чтобы изменить ширину правой панели"
+              />
+              <div
+                style={{ width: `${rightWidth}px`, background: "var(--bg-panel)", borderColor: "var(--border)" }}
+                className="no-print shrink-0 h-full overflow-hidden flex flex-col border-l"
               >
-                <button
-                  type="button"
-                  className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
-                  style={{
-                    borderColor: rightDockTab === "inspector" ? "var(--accent)" : "transparent",
-                    color: rightDockTab === "inspector" ? "var(--text-main)" : "var(--text-secondary)",
-                    background: rightDockTab === "inspector" ? "var(--bg-panel)" : "transparent",
-                  }}
-                  onClick={() => setRightDockTab("inspector")}
+                {/* Modern Segmented Right Dock Switcher + Collapse Button */}
+                <div
+                  className="px-2 py-1.5 border-b shrink-0 flex items-center justify-between gap-1.5"
+                  style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
                 >
-                  <SlidersHorizontal size={12} /> Инспектор
-                </button>
-                <button
-                  type="button"
-                  className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
-                  style={{
-                    borderColor: rightDockTab === "ai" ? "var(--accent)" : "transparent",
-                    color: rightDockTab === "ai" ? "var(--accent)" : "var(--text-secondary)",
-                    background: rightDockTab === "ai" ? "var(--bg-panel)" : "transparent",
-                  }}
-                  onClick={() => setRightDockTab("ai")}
-                  title="Открыть ИИ-ассистент (Ctrl+I)"
-                >
-                  <Sparkles size={12} /> ИИ-ассистент
-                </button>
-              </div>
+                  <div
+                    className="flex-1 flex items-center gap-0.5 p-0.5 rounded-lg"
+                    style={{ background: "var(--bg-segmented)" }}
+                  >
+                    <button
+                      type="button"
+                      className="flex-1 h-[25px] px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      style={{
+                        background: rightDockTab === "inspector" ? "var(--bg-paper)" : "transparent",
+                        color: rightDockTab === "inspector" ? "var(--text-main)" : "var(--text-secondary)",
+                        boxShadow: rightDockTab === "inspector" ? "0 1px 2px rgba(15,23,42,0.08)" : "none",
+                      }}
+                      onClick={() => setRightDockTab("inspector")}
+                    >
+                      <SlidersHorizontal size={12} /> Инспектор
+                    </button>
+                    <button
+                      type="button"
+                      className="flex-1 h-[25px] px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      style={
+                        rightDockTab === "ai"
+                          ? {
+                              background: "var(--bg-ai-grad)",
+                              color: "#ffffff",
+                              boxShadow: "0 1px 4px rgba(67,56,202,0.3)",
+                            }
+                          : { color: "var(--text-secondary)" }
+                      }
+                      onClick={() => setRightDockTab("ai")}
+                      title="ИИ-ассистент Hitori AI (Ctrl+I)"
+                    >
+                      <Sparkles size={12} /> Hitori AI
+                    </button>
+                  </div>
 
-              <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "inspector" ? "" : "hidden"}`}>
-                <InspectorPanel
-                  analysis={analysis}
-                  selected={selected}
-                  onUpdateDocument={handleUpdateDocument}
-                  onUpdateExchanger={handleUpdateExchanger}
-                  onRemoveExchanger={handleRemoveExchanger}
-                  onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
-                  onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
-                  onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
-                  onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
-                  onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
-                  onOpenStreamEditor={(streamId, initialIsHot) =>
-                    setModal({ kind: "streamEditor", streamId, initialIsHot })
-                  }
-                  onAskAi={askAi}
-                />
-              </div>
+                  <button
+                    type="button"
+                    className="cad-btn-ghost w-7 h-7 justify-center px-0 shrink-0"
+                    onClick={() => setShowRightDock(false)}
+                    title="Свернуть правую панель в кромку"
+                  >
+                    <PanelRightClose size={14} />
+                  </button>
+                </div>
 
-              <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "ai" ? "" : "hidden"}`}>
-                <Suspense
-                  fallback={
-                    <div className="h-full flex items-center justify-center text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-                      Загрузка Hitori AI…
-                    </div>
-                  }
-                >
-                  <AiAssistantPanel
-                    document={analysis.document}
-                    pendingPrompt={pendingAiPrompt}
-                    onConsumePendingPrompt={() => setPendingAiPrompt(null)}
-                    onApplyDocument={handleApplyAiDocument}
+                <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "inspector" ? "" : "hidden"}`}>
+                  <InspectorPanel
+                    analysis={analysis}
+                    selected={selected}
+                    onUpdateDocument={handleUpdateDocument}
+                    onUpdateExchanger={handleUpdateExchanger}
+                    onRemoveExchanger={handleRemoveExchanger}
+                    onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
+                    onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
+                    onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
+                    onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
+                    onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
+                    onOpenStreamEditor={(streamId, initialIsHot) =>
+                      setModal({ kind: "streamEditor", streamId, initialIsHot })
+                    }
+                    onAskAi={askAi}
                   />
-                </Suspense>
+                </div>
+
+                <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "ai" ? "" : "hidden"}`}>
+                  <Suspense
+                    fallback={
+                      <div className="h-full flex items-center justify-center text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                        Загрузка Hitori AI…
+                      </div>
+                    }
+                  >
+                    <AiAssistantPanel
+                      document={analysis.document}
+                      pendingPrompt={pendingAiPrompt}
+                      onConsumePendingPrompt={() => setPendingAiPrompt(null)}
+                      onApplyDocument={handleApplyAiDocument}
+                    />
+                  </Suspense>
+                </div>
               </div>
-            </div>
-          </>
-        )}
+            </>
+          ) : (
+            /* Collapsed 36px Contextual Edge Rail (Canvas-First Studio) */
+            <aside
+              className="no-print w-[36px] shrink-0 border-l flex flex-col items-center py-2.5 gap-2.5"
+              style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+            >
+              <button
+                type="button"
+                className="cad-btn-ghost w-7 h-7 justify-center px-0"
+                onClick={() => {
+                  setRightDockTab("inspector");
+                  setShowRightDock(true);
+                }}
+                title="Открыть Инспектор и параметры проекта"
+              >
+                <PanelRightOpen size={14} />
+              </button>
+              <button
+                type="button"
+                className="w-7 h-7 rounded-lg flex items-center justify-center transition-all cursor-pointer"
+                style={{ background: "var(--bg-ai-subtle)", color: "var(--accent)" }}
+                onClick={() => {
+                  setRightDockTab("ai");
+                  setShowRightDock(true);
+                }}
+                title="Открыть Hitori AI (Ctrl+I)"
+              >
+                <Sparkles size={14} />
+              </button>
+              <span className="w-4 h-px my-0.5" style={{ background: "var(--border)" }} />
+              <button
+                type="button"
+                onClick={() => {
+                  setRightDockTab("inspector");
+                  setShowRightDock(true);
+                }}
+                className="text-[10px] font-medium tracking-wider uppercase [writing-mode:vertical-rl] rotate-180 cursor-pointer hover:opacity-80 select-none"
+                style={{ color: "var(--text-muted)" }}
+                title="Открыть Инспектор свойств"
+              >
+                Инспектор · Свойства
+              </button>
+            </aside>
+          ))}
       </div>
 
-      {/* ===================== 4. LIVE ENGINEERING STATUS BAR (24px) ===================== */}
-      <div
-        className="no-print h-[24px] shrink-0 px-2.5 border-t flex items-center justify-between text-[11px] num"
-        style={{ background: "var(--bg-header)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
+      {/* ===================== 3. COMPACT ENGINEERING STATUS BAR (26px) ===================== */}
+      <footer
+        className="no-print h-[26px] shrink-0 px-3 border-t flex items-center justify-between text-[11px]"
+        style={{ background: "var(--bg-chrome)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
       >
-        <div className="flex items-center gap-3 overflow-hidden">
-          <span className="font-semibold truncate max-w-[200px]" title={currentFilePath ?? ""}>
-            {busyMsg ? busyMsg : doc ? `${doc.title}` : "Готов"}
+        <div className="flex items-center gap-3 overflow-hidden min-w-0">
+          {!showBottomDock && (
+            <button
+              type="button"
+              className="cad-btn-ghost h-5 px-1.5 text-[10.5px] shrink-0"
+              onClick={() => setShowBottomDock(true)}
+              title="Развернуть нижнюю панель таблиц"
+            >
+              <PanelBottom size={11} />
+              <span>Таблицы</span>
+              <ChevronUp size={11} />
+            </button>
+          )}
+          <span className="font-medium truncate max-w-[180px]" title={currentFilePath ?? ""}>
+            {busyMsg ? busyMsg : doc ? doc.title : "Готов"}
           </span>
-          {pinch && targets && (
-            <>
-              <span>
-                Пинч:{" "}
-                <b style={{ color: "var(--pinch)" }}>
-                  {targets.t_pinch_hot !== null && targets.t_pinch_cold !== null
-                    ? `${targets.t_pinch_hot.toFixed(1)} / ${targets.t_pinch_cold.toFixed(1)} ${uT}`
-                    : "Пороговая задача"}
-                </b>
-              </span>
-              <span>
+          {pinch && targets && henEval && (
+            <div className="flex items-center gap-3 num text-[10.5px] overflow-hidden">
+              <span className="whitespace-nowrap">
                 Q<sub>H</sub>:{" "}
                 <b style={{ color: "var(--hot)" }}>
-                  {henEval ? henEval.total_hot_utility.toFixed(1) : "0"} / {pinch.q_hot_min.toFixed(1)} кВт
+                  {henEval.total_hot_utility.toFixed(1)} / {pinch.q_hot_min.toFixed(1)} кВт
                 </b>
               </span>
-              <span>
+              <span className="whitespace-nowrap">
                 Q<sub>C</sub>:{" "}
                 <b style={{ color: "var(--cold)" }}>
-                  {henEval ? henEval.total_cold_utility.toFixed(1) : "0"} / {pinch.q_cold_min.toFixed(1)} кВт
+                  {henEval.total_cold_utility.toFixed(1)} / {pinch.q_cold_min.toFixed(1)} кВт
                 </b>
               </span>
-              <span>
+              <span className="whitespace-nowrap">
                 ТО:{" "}
                 <b>
-                  {henEval?.exchangers.length ?? 0} / {targets.units.n_min_mer}
+                  {henEval.exchangers.length} / {targets.units.n_min_mer}
                 </b>
               </span>
-              <span>
+              <span className="whitespace-nowrap hidden md:inline">
                 A:{" "}
                 <b>
-                  {henEval ? henEval.total_area.toFixed(1) : "0"} / {targets.area_min.toFixed(1)} м²
+                  {henEval.total_area.toFixed(1)} / {targets.area_min.toFixed(1)} м²
                 </b>
               </span>
-            </>
+            </div>
           )}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          {baseline && henEval && (
-            <span
-              className="px-1.5 py-0.5 rounded-xs font-semibold"
-              style={{
-                background: "var(--bg-panel)",
-                color:
-                  henEval.total_annual_cost <= baseline.totalAnnualCost + 0.5
-                    ? "var(--recovery)"
-                    : "var(--danger)",
-              }}
-              title="Разница полных годовых затрат TAC относительно зафиксированной базы"
-            >
-              📌 ΔTAC: {henEval.total_annual_cost - baseline.totalAnnualCost >= 0 ? "+" : ""}
-              {(henEval.total_annual_cost - baseline.totalAnnualCost).toFixed(0)} $/г
-            </span>
-          )}
-          {rpa && (
-            <span
-              className="font-semibold"
-              style={{
-                color:
-                  rpa.energy_penalty_kw > 0.1 || (henEval?.total_cross_pinch_heat ?? 0) > 0.1
-                    ? "var(--danger)"
-                    : "var(--recovery)",
-              }}
-            >
-              {rpa.energy_penalty_kw > 0.1 || (henEval?.total_cross_pinch_heat ?? 0) > 0.1
-                ? `⚠ Штраф RPA +${Math.max(rpa.energy_penalty_kw, henEval?.total_cross_pinch_heat ?? 0).toFixed(1)} кВт`
-                : "✓ Без переноса через пинч"}
-            </span>
-          )}
+        <div className="flex items-center gap-2.5 shrink-0">
           {toastMsg && (
             <span
-              className="px-2 py-0.5 rounded-xs font-semibold"
+              className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
               style={{ background: "var(--recovery-soft)", color: "var(--recovery)" }}
             >
               {toastMsg}
             </span>
           )}
           {lastAutosaveAt && (
-            <span style={{ color: "var(--text-muted)" }} title="Последнее автосохранение в локальный буфер">
+            <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }} title="Последнее автосохранение в локальный буфер">
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.5.0</span>
+          <span className="num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+            Hitori v0.5.0
+          </span>
         </div>
-      </div>
+      </footer>
+        </>
+      )}
 
-      {/* ===================== 5. ENGINEERING MODALS (LAZY-LOADED) ===================== */}
+      {/* ===================== 4. ENGINEERING MODALS (LAZY-LOADED) ===================== */}
       <Suspense fallback={null}>
         {analysis && modal.kind === "htc" && (
           <HtcWizardModal
@@ -2371,31 +2950,37 @@ export function App() {
 
       {modal.kind === "about" && (
         <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setModal({ kind: "none" });
+            aboutBackdropDownRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && aboutBackdropDownRef.current) {
+              setModal({ kind: "none" });
+            }
+            aboutBackdropDownRef.current = false;
           }}
         >
           <div
-            className="w-full max-w-xl border rounded-sm shadow-2xl overflow-hidden"
+            className="w-full max-w-xl border rounded-xl shadow-2xl overflow-hidden"
             style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
           >
             <div
-              className="px-3 py-2 border-b flex items-center justify-between"
-              style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+              className="studio-header px-4 py-2.5 border-b flex items-center justify-between"
+              style={{ borderColor: "var(--border)" }}
             >
-              <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.5.0 — Горячие клавиши
+              <span className="font-semibold text-[12.5px] flex items-center gap-2">
+                <BookOpen size={14} style={{ color: "var(--accent)" }} /> О программе Hitori v0.5.0 — Горячие клавиши
               </span>
-              <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
-                <X size={13} />
+              <button className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={() => setModal({ kind: "none" })}>
+                <X size={14} />
               </button>
             </div>
-            <div className="p-3.5 space-y-3 text-[11.5px]">
-              <p>
-                <b>Hitori v0.5.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
-                теплообменных сетей (HEN) со встроенным <b>ИИ-ассистентом Hitori AI</b>, полным паритетом с{" "}
-                <b>HINT 2.2</b> и вычислительным ядром Rust (<code>hint-core</code> + <code>hint-ai</code>).
+            <div className="p-4 space-y-3.5 text-[11.5px]">
+              <p className="leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                <b style={{ color: "var(--text-main)" }}>Hitori v0.5.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                теплообменных сетей (HEN) со встроенным <b style={{ color: "var(--text-main)" }}>ИИ-ассистентом Hitori AI</b>, полным паритетом с{" "}
+                <b style={{ color: "var(--text-main)" }}>HINT 2.2</b> и вычислительным ядром Rust (<code>hint-core</code> + <code>hint-ai</code>).
               </p>
               <div className="grid grid-cols-2 gap-1.5 num text-[11px]">
                 {[
@@ -2415,11 +3000,13 @@ export function App() {
                 ].map(([key, desc]) => (
                   <div
                     key={key}
-                    className="flex items-center justify-between px-2 py-1 border rounded-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 border rounded-lg"
                     style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
                   >
-                    <kbd className="font-bold">{key}</kbd>
-                    <span className="font-sans" style={{ color: "var(--text-secondary)" }}>
+                    <kbd className="font-semibold text-[10.5px] shrink-0" style={{ color: "var(--accent)" }}>
+                      {key}
+                    </kbd>
+                    <span className="font-sans text-right truncate" style={{ color: "var(--text-secondary)" }} title={desc}>
                       {desc}
                     </span>
                   </div>
