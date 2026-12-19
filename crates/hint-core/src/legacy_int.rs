@@ -1229,6 +1229,7 @@ pub fn parse_int_full(data: &[u8]) -> Result<ParsedIntFile, IntParseError> {
             spec: Some(spec),
             cost_spec: Some(rx.cost_spec),
             is_solved: rx.is_calculated,
+            diagram_x: None,
         });
     }
 
