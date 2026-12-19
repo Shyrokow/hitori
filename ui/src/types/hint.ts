@@ -235,6 +235,8 @@ export interface HeatExchanger {
   cost_spec?: CostCorrelationSpec | null;
   is_solved?: boolean;
   diagram_x?: number | null;
+  diagram_x_hot?: number | null;
+  diagram_x_cold?: number | null;
 }
 
 export interface AnalysisSettings {
