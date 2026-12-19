@@ -1,6 +1,6 @@
 # Спецификация бинарного формата файлов `.int` (HINT 2.2)
 
-> **Статус:** **v0.3 — ПОЛНОСТЬЮ ВЕРИФИЦИРОВАНО В GHIDRA 12.2** (декомпилированы `CProyectoCascada::Serialize` `FUN_0044da30` и все 7 дочерних сериализаторов `CCorriente`, `CCambiador`, `CCorrienteBifurcada`, `LOGFONT`, `CServicios`, `CAreaIntegridad`, `CEscenario`).  
+> **Статус:** **v0.3 — ПОЛНОСТЬЮ ВЕРИФИЦИРОВАНО В GHIDRA 12.2 И РЕАЛИЗОВАНО В `Hitori v0.3.0–v0.5.0`** (декомпилированы `CProyectoCascada::Serialize` `FUN_0044da30` и все 7 дочерних сериализаторов `CCorriente`, `CCambiador`, `CCorrienteBifurcada`, `LOGFONT`, `CServicios`, `CAreaIntegridad`, `CEscenario`; полное чтение и **бинарный экспорт** всех 8 секций реализованы в `crates/hint-core/src/legacy_int.rs` и доступны также через MCP-инструмент `export_int_v22_file`).  
 > Формат представляет собой последовательную бинарную сериализацию **MFC `CArchive`** (little-endian).
 
 ---

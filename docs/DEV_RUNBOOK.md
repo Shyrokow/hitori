@@ -21,14 +21,18 @@ $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";"
 
 ---
 
-## 3. Сборка, тесты, линтер и запуск Tauri v2
+## 3. Сборка, тесты, линтер и запуск Tauri v2 (`v0.5.0`)
 
-### Сборка автономного `Hitori.exe` в корень проекта (двойной клик без dev-сервера)
+### Сборка автономных бинарников `Hitori.exe` (`6.22 МБ`) и `hitori-mcp.exe` (`1.21 МБ`) в корень проекта
+Профиль `[profile.release]` в `Cargo.toml` уже настроен с `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`.
 ```powershell
 pnpm --dir ui build
-cargo build --release -p hitori-app --features custom-protocol
-Copy-Item target\release\hitori-app.exe Hitori.exe -Force
+cargo build --offline --release -p hitori-app --features custom-protocol
+cargo build --offline --release -p hint-mcp
+Copy-Item target\release\hitori-app.exe .\Hitori.exe -Force
+Copy-Item target\release\hitori-mcp.exe .\hitori-mcp.exe -Force
 ```
+*(Если локальный `hitori-mcp.exe` в данный момент занят подключённым MCP-клиентом — сначала отключите/удалите сервер `hitori` в клиенте или переименуйте `hitori-mcp.exe` во временный `.old.exe` перед копированием.)*
 
 ### Запуск десктопного приложения (dev-режим с hot-reload)
 В обычном терминале Windows (из корня проекта):
@@ -42,12 +46,18 @@ cd /d C:\Users\Stefan\Desktop\Projects\hinttoR
 pnpm --dir ui typecheck
 pnpm --dir ui build
 ```
+Ожидаемый результат: `0` ошибок TypeScript, `0` предупреждений Vite (стартовый JS-чанк `index.js` ~`172 кБ`).
 
-### Проверка Rust (`hint-core` + `src-tauri`)
-В обычном терминале Windows:
+### Проверка Rust (`hint-core` + `hint-ai` + `hint-mcp` + `src-tauri`)
+В обычном терминале Windows (`44/44` тестов PASS, `0` предупреждений Clippy):
 ```powershell
-cargo test --workspace -- --nocapture
-cargo clippy --workspace --tests -- -D warnings
+cargo test --offline --workspace -- --nocapture
+cargo clippy --offline --workspace --tests -- -D warnings
+```
+
+### Быстрый smoke-тест локального MCP-сервера (`hitori-mcp.exe`)
+```powershell
+'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | .\hitori-mcp.exe
 ```
 
 В песочнице / среде, где `rustc` не видит MSVC через COM-поиск, запускать с подключением `vcvars64.bat`:

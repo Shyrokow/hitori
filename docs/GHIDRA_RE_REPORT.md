@@ -226,9 +226,11 @@
 
 ---
 
-## 6. План переработки `Hitori` по итогам реверса (`feat/hint-exact-hx-and-splits`)
+## 6. План переработки `Hitori` по итогам реверса (**ВЫПОЛНЕНО в `v0.3.0–v0.5.0`**)
 
-На основе извлечённой архитектуры HINT 2.2 запланирован следующий этап рефакторинга (4 блока):
+> **Статус реализации:** все 4 блока рефакторинга ниже полностью реализованы в `crates/hint-core`, `src-tauri/` и `ui/` (релизы `v0.3.0` → `v0.5.0`, **44/44 теста PASS**).
+
+На основе извлечённой архитектуры HINT 2.2 реализованы следующие 4 блока:
 
 1. **Параметрическая спецификация теплообменников в `hint-core` (`model.rs`, `hen.rs`):**
    * Добавить структуры `ExchangerSpecMode` (`UserEnthalpy`, `UserTemperatures`, `ExhaustCold`, `ExhaustHot`) и `TempEndpointSpec` (`Calculated`, `StreamBoundary`, `UserValue(f64)`, `Pinch(usize)`, `LinkedExchanger(usize)`).
