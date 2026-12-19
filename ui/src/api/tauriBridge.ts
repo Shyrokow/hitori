@@ -6,11 +6,14 @@ import type {
   CostCorrelationEstimate,
   CostModel,
   DtMinSweepResponse,
+  FixedUaSimulationResult,
   FormulaMode,
   FurnaceEvaluation,
   GeneratedReport,
   HeatExchanger,
   HtcEstimate,
+  NetworkSensitivityParameter,
+  NetworkSensitivityResult,
   ParametricPreviewResult,
   PhysicalProperties,
   PlaceExchangerRequest,
@@ -25,6 +28,7 @@ import type {
   Stream,
   StreamKind,
   StreamSplit,
+  SweepValues,
   TempEnthalpyPoint,
   ThermalVerificationInput,
   ThermalVerificationResult,
@@ -240,6 +244,46 @@ export async function runSensitivity(
     minVal,
     maxVal,
     numPoints,
+  });
+}
+
+export async function runSensitivitySweep(
+  document: WorkspaceDocument,
+  parameter: SensitivityParameter,
+  sweep: SweepValues
+): Promise<SensitivityResult> {
+  return invoke("run_sensitivity_sweep_cmd", {
+    document,
+    parameter,
+    sweep,
+  });
+}
+
+export async function simulateFixedUa(
+  document: WorkspaceDocument,
+  uaOverrides: Record<number, number> = {},
+  calcSequence: number[] | null = null
+): Promise<FixedUaSimulationResult> {
+  return invoke("simulate_fixed_ua_cmd", {
+    document,
+    uaOverrides,
+    calcSequence,
+  });
+}
+
+export async function runNetworkSensitivity(
+  document: WorkspaceDocument,
+  parameter: NetworkSensitivityParameter,
+  sweep: SweepValues,
+  uaOverrides: Record<number, number> = {},
+  calcSequence: number[] | null = null
+): Promise<NetworkSensitivityResult> {
+  return invoke("run_network_sensitivity_cmd", {
+    document,
+    parameter,
+    sweep,
+    uaOverrides,
+    calcSequence,
   });
 }
 
