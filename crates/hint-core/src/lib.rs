@@ -7,6 +7,7 @@ pub mod cost_catalog;
 pub mod cp1251;
 pub mod document;
 pub mod exergy;
+pub mod expr;
 pub mod feasibility;
 pub mod hen;
 pub mod legacy_int;

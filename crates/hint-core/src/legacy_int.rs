@@ -304,6 +304,8 @@ pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
             physical_props,
             htc_correlation_id: None,
             integrity_area_id: None,
+            enthalpy_formula: None,
+            cost_spec: None,
         });
     }
 
