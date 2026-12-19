@@ -1,4 +1,4 @@
-# Git Workflow & Правила коммитов — `hinttoR`
+# Git Workflow & Правила коммитов — `Hitori`
 
 Правила ветвления и оформления коммитов проекта (адаптированы из единого стандарта наших проектов).  
 Главный принцип: **`main` — всегда стабильная рабочая ветка**, **`dev` — интеграционная ветка разработки**, новые задачи делаются в коротких тематических ветках, а изменения по ядру, ИИ, Tauri и фронтенду разделяются логически.
@@ -13,7 +13,7 @@
 | :--- | :--- | :--- |
 | `feat/core-...` | Новая математика/алгоритмы в `crates/hint-core` | `feat/core-hen-engine`, `feat/core-loops-paths` |
 | `fix/core-...` | Исправление бага в расчётном ядре | `fix/core-lmtd-equal-dt` |
-| `feat/parser-...` | Парсер `.int` и сериализация `.hint.json` | `feat/parser-int-utilities`, `feat/parser-json-io` |
+| `feat/parser-...` | Парсер `.int` и сериализация `.hitori.json` / `.hint.json` | `feat/parser-int-utilities`, `feat/parser-json-io` |
 | `feat/ai-...` | ИИ-ассистент и tool-calling в `crates/hint-ai` | `feat/ai-copilot-tools`, `feat/ai-table-import` |
 | `fix/ai-...` | Исправление бага в ИИ-модуле | `fix/ai-streaming-retry` |
 | `feat/tauri-...` | IPC-команды и нативная обвязка `src-tauri` | `feat/tauri-file-dialogs` |
@@ -44,7 +44,7 @@
 
 ### Области (`scope`)
 * `core` — расчётное ядро (`crates/hint-core`)
-* `parser` — импорт/экспорт `.int` и `.hint.json`
+* `parser` — импорт/экспорт `.int` и `.hitori.json` / `.hint.json`
 * `ai` — ИИ-модуль (`crates/hint-ai`)
 * `tauri` — бэкенд-обвязка Tauri v2 (`src-tauri`)
 * `ui` — веб-интерфейс (`ui/`)
