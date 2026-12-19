@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
+  FilePlus2,
+  FolderOpen,
   GitFork,
   Layers,
   Link2,
   MousePointer,
+  Plus,
   Scissors,
   Sliders,
+  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
@@ -54,6 +58,10 @@ interface GridDiagramCanvasProps {
   onOpenNewExchangerSpec: (hot: ExchangerSide, cold: ExchangerSide) => void;
   onOpenEditExchangerSpec: (exchangerId: number) => void;
   onOpenSplitModal: (streamId: number, initialTFrom?: number | null) => void;
+  onOpenStreamEditor: (streamId: number | null, initialIsHot?: boolean) => void;
+  onOpenNewProject: () => void;
+  onOpenProjectFile: () => void;
+  onLoadDemo: () => void;
   onOpenHtcWizard: (streamId: number) => void;
   onOpenCostWizard: (targetStreamId: number | null) => void;
   onOpenThermalVerify: (exchangerId: number) => void;
@@ -91,6 +99,10 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   onOpenNewExchangerSpec,
   onOpenEditExchangerSpec,
   onOpenSplitModal,
+  onOpenStreamEditor,
+  onOpenNewProject,
+  onOpenProjectFile,
+  onLoadDemo,
   onOpenHtcWizard,
   onOpenCostWizard,
   onOpenThermalVerify,
@@ -574,8 +586,71 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable/Zoomable SVG CAD Canvas */}
+      {/* Main Scrollable/Zoomable SVG CAD Canvas (or Empty-Project Start Panel) */}
       <div className="relative flex-1 overflow-auto p-3" onClick={() => onSelect({ kind: "none" })}>
+        {doc.project.streams.length === 0 ? (
+          <div className="h-full min-h-[340px] flex items-center justify-center p-4">
+            <div
+              className="max-w-lg w-full border rounded-sm p-5 space-y-4 shadow-sm"
+              style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="space-y-1">
+                <div className="text-[14px] font-bold flex items-center gap-2" style={{ color: "var(--text-main)" }}>
+                  <img src="/logo.svg" alt="" className="w-5 h-5" />
+                  <span>{doc.title || "Новый проект"} — готов к вводу данных</span>
+                </div>
+                <p className="text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
+                  В проекте пока нет технологических потоков (ΔT<sub>min</sub> ={" "}
+                  <b className="num">{doc.project.dt_min} K</b>, утилит:{" "}
+                  <b className="num">{doc.utilities.length}</b>). Добавьте первый поток вручную —
+                  сетка ТО, пинч, составные кривые и БСК рассчитаются автоматически.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  className="cad-btn cad-btn-primary justify-center py-2 text-[12px]"
+                  onClick={() => onOpenStreamEditor(null, true)}
+                >
+                  <Plus size={14} /> Добавить поток вручную…
+                </button>
+                <button
+                  className="cad-btn justify-center py-2 text-[12px]"
+                  onClick={onOpenNewProject}
+                >
+                  <FilePlus2 size={14} /> Мастер нового проекта…
+                </button>
+                <button
+                  className="cad-btn justify-center py-1.5"
+                  onClick={onOpenProjectFile}
+                >
+                  <FolderOpen size={13} /> Открыть .hitori.json / .int…
+                </button>
+                <button
+                  className="cad-btn justify-center py-1.5"
+                  onClick={onLoadDemo}
+                >
+                  <Sparkles size={13} /> Учебный демо-проект (4 потока)
+                </button>
+              </div>
+
+              <div
+                className="text-[11px] pt-2 border-t space-y-1"
+                style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+              >
+                <div>
+                  • <b>Быстрый табличный ввод:</b> внизу в «Таблице потоков» есть строка <code>+</code> — введите{" "}
+                  <code>Имя · T_s · T_t · m·cp</code> и нажмите <b>Enter</b>.
+                </div>
+                <div>
+                  • <b>Вставка из Excel:</b> скопируйте столбцы <code>Имя | T_s | T_t | ΔH (или m·cp)</code> и нажмите{" "}
+                  <b>«Из Excel»</b>.
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
         <svg
           ref={svgRef}
           width={W * zoom}
@@ -748,7 +823,7 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   />
                 )}
 
-                {/* Left stream label */}
+                {/* Left stream label (double-click opens Stream Editor) */}
                 <g
                   className="cursor-pointer"
                   onClick={(e) =>
@@ -759,6 +834,10 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                       `S${s.id} (${s.name || kind})`
                     )
                   }
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onOpenStreamEditor(s.id);
+                  }}
                 >
                   <text x={18} y={y - 3} fontSize={fs + 1} fontWeight={700} fill={color}>
                     {isHot ? "H" : "C"}
@@ -1172,6 +1251,7 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             );
           })}
         </svg>
+        )}
 
         {/* Right-Click CAD Context Menu */}
         {ctxMenu && (
@@ -1193,6 +1273,15 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             </div>
             {ctxMenu.kind === "stream" && (
               <>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onOpenStreamEditor(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Редактировать поток (мастер)…
+                </button>
                 <button
                   className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
                   onClick={() => {

@@ -6,6 +6,7 @@ import {
   Columns2,
   Compass,
   DollarSign,
+  FilePlus2,
   FileText,
   Flame,
   FolderOpen,
@@ -17,6 +18,7 @@ import {
   PanelBottom,
   PanelLeft,
   PanelRight,
+  Plus,
   Redo2,
   Save,
   SlidersHorizontal,
@@ -36,6 +38,7 @@ import {
   isTauriRuntime,
   listSampleIntFiles,
   newDemoWorkspace,
+  newEmptyWorkspace,
   openIntFile,
   openJsonFile,
   pickExportIntFile,
@@ -82,6 +85,10 @@ import {
   MorePlotsModal,
   type GridFormatSettings,
 } from "./components/modals/GridFormatAndPlotsModals";
+import {
+  NewProjectModal,
+  StreamEditorModal,
+} from "./components/modals/ProjectAuthoringModals";
 import { SplitStreamModal } from "./components/modals/SplitStreamModal";
 import {
   defaultPhysicalProps,
@@ -89,6 +96,7 @@ import {
   type HeatExchanger,
   type HeatLoadLoop,
   type HeatLoadPath,
+  type NewEmptyWorkspaceRequest,
   type PhysicalProperties,
   type PlaceExchangerRequest,
   type PlaceParametricExchangerRequest,
@@ -135,6 +143,8 @@ type ActiveModal =
   | { kind: "report" }
   | { kind: "gridFormat" }
   | { kind: "morePlots" }
+  | { kind: "newProject" }
+  | { kind: "streamEditor"; streamId: number | null; initialIsHot?: boolean }
   | { kind: "about" };
 
 const AUTOSAVE_DOC_KEY = "hitori_autosave_doc_v1";
@@ -287,7 +297,7 @@ export function App() {
     return () => window.removeEventListener("mousedown", onDown);
   }, []);
 
-  // Load samples & initial project on boot
+  // Load sample list & start cleanly with a fresh empty project ready for authoring
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -297,19 +307,7 @@ export function App() {
         if (cancelled) return;
         setSamples(found);
 
-        const defaultSample =
-          found.find((f) => f.name.toLowerCase() === "1.int") ?? found[0] ?? null;
-
-        let initial: WorkspaceAnalysis;
-        if (defaultSample) {
-          initial = await openIntFile(defaultSample.path);
-          if (!cancelled) {
-            setSelectedSamplePath(defaultSample.path);
-            setCurrentFilePath(defaultSample.path);
-          }
-        } else {
-          initial = await newDemoWorkspace();
-        }
+        const initial = await newEmptyWorkspace();
         if (cancelled) return;
         setAnalysis(initial);
         setDtInput(String(Number(initial.document.project.dt_min.toFixed(2))));
@@ -427,6 +425,43 @@ export function App() {
     setDirty(false);
     setErrorMsg(null);
   };
+
+  const handleCreateEmptyProject = useCallback(
+    async (req: NewEmptyWorkspaceRequest, openStreamEditorAfter: boolean) => {
+      try {
+        setBusyMsg("Создание нового проекта…");
+        const res = await newEmptyWorkspace(req);
+        setSelectedSamplePath("");
+        loadFreshAnalysis(res, null);
+        setActiveTab("grid");
+        setShowBottomDock(true);
+        if (openStreamEditorAfter) {
+          setModal({ kind: "streamEditor", streamId: null, initialIsHot: true });
+        }
+      } catch (err) {
+        setErrorMsg(`Ошибка создания проекта: ${String(err)}`);
+      } finally {
+        setBusyMsg(null);
+      }
+    },
+    []
+  );
+
+  const handleSaveStreamFromModal = useCallback(
+    (stream: Stream, isNew: boolean) => {
+      handleUpdateDocument((d) => ({
+        ...d,
+        project: {
+          ...d.project,
+          streams: isNew
+            ? [...d.project.streams, stream]
+            : d.project.streams.map((s) => (s.id === stream.id ? stream : s)),
+        },
+      }));
+      setSelected({ kind: "stream", id: stream.id });
+    },
+    [handleUpdateDocument]
+  );
 
   const handleNewDemo = useCallback(async () => {
     try {
@@ -763,6 +798,11 @@ export function App() {
           void handleSaveProject();
           return;
         }
+        if (k === "n") {
+          e.preventDefault();
+          setModal({ kind: "newProject" });
+          return;
+        }
         if (k === "o") {
           e.preventDefault();
           void handleOpenFile();
@@ -857,6 +897,12 @@ export function App() {
             onOpenSplitModal={(streamId, initialTFrom) =>
               setModal({ kind: "split", streamId, initialTFrom })
             }
+            onOpenStreamEditor={(streamId, initialIsHot) =>
+              setModal({ kind: "streamEditor", streamId, initialIsHot })
+            }
+            onOpenNewProject={() => setModal({ kind: "newProject" })}
+            onOpenProjectFile={() => void handleOpenFile()}
+            onLoadDemo={() => void handleNewDemo()}
             onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
             onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
             onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
@@ -1006,7 +1052,9 @@ export function App() {
             "file",
             "Файл",
             <>
+              <MenuItem label="Новый пустой проект…" shortcut="Ctrl+N" onClick={() => setModal({ kind: "newProject" })} />
               <MenuItem label="Новый демо-проект (4 потока)" onClick={() => void handleNewDemo()} />
+              <MenuDivider />
               <MenuItem label="Открыть (.int / .hitori.json / .hint.json)…" shortcut="Ctrl+O" onClick={() => void handleOpenFile()} />
               <MenuItem label="Сохранить проект (.hitori.json)…" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
               <MenuItem label="Экспорт в HINT 2.2 (*.int)…" disabled={!analysis} onClick={() => void handleExportInt()} />
@@ -1075,8 +1123,13 @@ export function App() {
             "streams",
             "Потоки",
             <>
-              <MenuItem label="Добавить горячий поток" disabled={!doc} onClick={() => handleAddStream(true)} />
-              <MenuItem label="Добавить холодный поток" disabled={!doc} onClick={() => handleAddStream(false)} />
+              <MenuItem
+                label="Добавить поток (мастер ввода)…"
+                disabled={!doc}
+                onClick={() => setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })}
+              />
+              <MenuItem label="Быстро добавить горячий поток" disabled={!doc} onClick={() => handleAddStream(true)} />
+              <MenuItem label="Быстро добавить холодный поток" disabled={!doc} onClick={() => handleAddStream(false)} />
               <MenuDivider />
               <MenuItem
                 label="Мастер оценки коэффициента h (10 формул)…"
@@ -1160,7 +1213,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v0.3.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.3.1 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1187,7 +1240,22 @@ export function App() {
         style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
       >
         <div className="flex items-center gap-1.5">
-          <button className="cad-btn" onClick={() => void handleOpenFile()} title="Открыть .int или .hint.json (Ctrl+O)">
+          <button
+            className="cad-btn cad-btn-primary"
+            onClick={() => setModal({ kind: "newProject" })}
+            title="Создать новый проект с нуля (Ctrl+N)"
+          >
+            <FilePlus2 size={13} /> Новый
+          </button>
+          <button
+            className="cad-btn"
+            disabled={!analysis}
+            onClick={() => setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })}
+            title="Добавить технологический поток вручную (мастер)"
+          >
+            <Plus size={13} /> Поток
+          </button>
+          <button className="cad-btn" onClick={() => void handleOpenFile()} title="Открыть .int или .hitori.json (Ctrl+O)">
             <FolderOpen size={13} /> Открыть
           </button>
 
@@ -1508,6 +1576,9 @@ export function App() {
                   onSelect={setSelected}
                   onUpdateDocument={handleUpdateDocument}
                   onRemoveExchanger={handleRemoveExchanger}
+                  onOpenStreamEditor={(streamId, initialIsHot) =>
+                    setModal({ kind: "streamEditor", streamId, initialIsHot })
+                  }
                   onHighlightLoop={(loop) => {
                     setHighlightedPath(null);
                     setHighlightedLoop(loop);
@@ -1539,6 +1610,9 @@ export function App() {
               onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
               onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
               onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
+              onOpenStreamEditor={(streamId, initialIsHot) =>
+                setModal({ kind: "streamEditor", streamId, initialIsHot })
+              }
             />
           </div>
         )}
@@ -1612,7 +1686,7 @@ export function App() {
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.0</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.1</span>
         </div>
       </div>
 
@@ -1690,6 +1764,21 @@ export function App() {
       {analysis && modal.kind === "morePlots" && (
         <MorePlotsModal analysis={analysis} onClose={() => setModal({ kind: "none" })} />
       )}
+      {modal.kind === "newProject" && (
+        <NewProjectModal
+          onClose={() => setModal({ kind: "none" })}
+          onCreate={handleCreateEmptyProject}
+        />
+      )}
+      {analysis && modal.kind === "streamEditor" && (
+        <StreamEditorModal
+          analysis={analysis}
+          streamId={modal.streamId}
+          initialIsHot={modal.initialIsHot}
+          onClose={() => setModal({ kind: "none" })}
+          onSaveStream={handleSaveStreamFromModal}
+        />
+      )}
 
       {modal.kind === "about" && (
         <div
@@ -1706,7 +1795,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.3.0 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.3.1 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -1714,12 +1803,13 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori v0.3.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b>Hitori v0.3.1</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN), обеспечивающая полный паритет с <b>HINT 2.2</b> (Universidad de
                 Valladolid) и расширенная на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
               </p>
               <div className="grid grid-cols-2 gap-1.5 num text-[11px]">
                 {[
+                  ["Ctrl + N", "Создать новый проект с нуля"],
                   ["Ctrl + O", "Открыть .int / .hitori.json"],
                   ["Ctrl + S", "Сохранить проект (.hitori.json)"],
                   ["Ctrl + P", "Печать схемы / графика"],
@@ -1729,7 +1819,6 @@ export function App() {
                   ["ПКМ на диаграмме", "Контекстное меню потока / ТО / утилиты"],
                   ["Shift + C / Shift + G", "Составные кривые / БСК (GCC)"],
                   ["Ctrl + M / Ctrl + E", "Каскад (PTA) / Эксергия"],
-                  ["Shift + M / Esc", "Шины утилит / выход из режима"],
                 ].map(([key, desc]) => (
                   <div
                     key={key}

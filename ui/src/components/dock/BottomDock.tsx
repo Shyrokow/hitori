@@ -1,9 +1,10 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ClipboardPaste,
   Download,
   Flame,
+  Pencil,
   Plus,
   Scissors,
   Snowflake,
@@ -34,10 +35,86 @@ interface BottomDockProps {
   onSelect: (e: SelectedEntity) => void;
   onUpdateDocument: (updater: (doc: WorkspaceDocument) => WorkspaceDocument) => void;
   onRemoveExchanger: (id: number) => Promise<void>;
+  onOpenStreamEditor: (streamId: number | null, initialIsHot?: boolean) => void;
   onHighlightLoop: (loop: HeatLoadLoop) => void;
   onHighlightPath: (path: HeatLoadPath) => void;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
 }
+
+const InlineTextCell: React.FC<{
+  value: string;
+  onCommit: (next: string) => void;
+  placeholder?: string;
+  className?: string;
+}> = ({ value, onCommit, placeholder, className = "" }) => {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    if (draft !== value) onCommit(draft);
+  };
+  return (
+    <input
+      className={`w-full bg-transparent border border-transparent hover:border-[var(--border)] focus:border-[var(--accent)] focus:bg-[var(--bg-input)] rounded-xs px-1 py-0.5 outline-none text-[11.5px] ${className}`}
+      value={draft}
+      placeholder={placeholder}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit();
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === "Escape") {
+          setDraft(value);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+};
+
+const InlineNumCell: React.FC<{
+  value: number | null;
+  digits?: number;
+  disabled?: boolean;
+  placeholder?: string;
+  onCommit: (next: number) => void;
+}> = ({ value, digits = 2, disabled = false, placeholder = "—", onCommit }) => {
+  const formatted = value !== null && Number.isFinite(value) ? Number(value.toFixed(digits)).toString() : "";
+  const [draft, setDraft] = useState(formatted);
+  useEffect(() => setDraft(formatted), [formatted]);
+  const commit = () => {
+    const parsed = Number(draft.trim().replace(",", "."));
+    if (Number.isFinite(parsed) && (value === null || Math.abs(parsed - value) > 1e-7)) {
+      onCommit(parsed);
+    } else {
+      setDraft(formatted);
+    }
+  };
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      disabled={disabled}
+      className="w-full bg-transparent border border-transparent hover:border-[var(--border)] focus:border-[var(--accent)] focus:bg-[var(--bg-input)] rounded-xs px-1 py-0.5 outline-none num text-right text-[11.5px] disabled:opacity-50"
+      value={draft}
+      placeholder={placeholder}
+      onClick={(e) => e.stopPropagation()}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit();
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === "Escape") {
+          setDraft(formatted);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+};
 
 export const BottomDock: React.FC<BottomDockProps> = ({
   analysis,
@@ -45,13 +122,76 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onSelect,
   onUpdateDocument,
   onRemoveExchanger,
+  onOpenStreamEditor,
   onHighlightLoop,
   onHighlightPath,
   onApplyShift,
 }) => {
   const [tab, setTab] = useState<BottomTab>("streams");
+  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+  // Fast inline-add stream row state
+  const [qName, setQName] = useState("");
+  const [qTs, setQTs] = useState("");
+  const [qTt, setQTt] = useState("");
+  const [qVal, setQVal] = useState("");
+  const [qValKind, setQValKind] = useState<"cp" | "dh">("cp");
+  const [qH, setQH] = useState("2.0");
+
   const { document: doc, hen_eval, remaining_problem: rpa, loops, paths, nam, nam_dat, utility_placement } = analysis;
   const uT = doc.project.temperature_scale === "Kelvin" ? "K" : "°C";
+
+  const updateStreamInline = (id: number, fn: (s: Stream) => Stream) => {
+    onUpdateDocument((d) => ({
+      ...d,
+      project: {
+        ...d.project,
+        streams: d.project.streams.map((s) => (s.id === id ? fn(s) : s)),
+      },
+    }));
+  };
+
+  const handleQuickAddRow = () => {
+    const ts = Number(qTs.trim().replace(",", "."));
+    const tt = Number(qTt.trim().replace(",", "."));
+    const v = Number(qVal.trim().replace(",", "."));
+    const h = Number(qH.trim().replace(",", "."));
+    if (!Number.isFinite(ts) || !Number.isFinite(tt) || !Number.isFinite(v) || Math.abs(v) <= 1e-9) {
+      return;
+    }
+    const isPhase = Math.abs(ts - tt) < 1e-9;
+    let dhSigned: number;
+    if (isPhase) {
+      dhSigned = v; // negative = condensing (Hot), positive = boiling (Cold)
+    } else if (qValKind === "cp") {
+      dhSigned = Math.abs(v) * (tt - ts);
+    } else {
+      dhSigned = ts > tt ? -Math.abs(v) : Math.abs(v);
+    }
+    const nextId = doc.project.streams.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+    const isHot = dhSigned < 0;
+    const newStream: Stream = {
+      id: nextId,
+      name: qName.trim() || (isHot ? `Горячий поток H${nextId}` : `Холодный поток C${nextId}`),
+      is_phase_change: isPhase,
+      h: Number.isFinite(h) && h > 0 ? h : 2.0,
+      cost: doc.project.default_cost_1,
+      points: [
+        { temperature: ts, enthalpy: 0 },
+        { temperature: tt, enthalpy: dhSigned },
+      ],
+      diagram_rect: { left: 0, top: 0, right: 0, bottom: 0 },
+      physical_props: defaultPhysicalProps(),
+    };
+    onUpdateDocument((d) => ({
+      ...d,
+      project: { ...d.project, streams: [...d.project.streams, newStream] },
+    }));
+    onSelect({ kind: "stream", id: nextId });
+    setQName("");
+    setQTs("");
+    setQTt("");
+    setQVal("");
+  };
 
   const addStream = (isHot: boolean) => {
     onUpdateDocument((d) => {
@@ -83,20 +223,30 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         .trim()
         .split(/\r?\n/)
         .map((l) => l.split(/\t|;/).map((c) => c.trim()));
+      const header = rows[0]?.join(" ").toLowerCase() ?? "";
+      const isCpCol = header.includes("cp") || header.includes("mcp") || header.includes("теплоёмк");
       const parsed: Stream[] = [];
       let nextId = doc.project.streams.reduce((m, s) => Math.max(m, s.id), 0) + 1;
       for (const r of rows) {
         if (r.length < 4) continue;
-        // Format: Name, T_s, T_t, dH (or CP)
+        // Format: Name, T_s, T_t, ΔH (or CP), [h]
         const ts = Number(r[1].replace(",", "."));
         const tt = Number(r[2].replace(",", "."));
-        const dh = Number(r[3].replace(",", "."));
+        const rawVal = Number(r[3].replace(",", "."));
         const h = r[4] ? Number(r[4].replace(",", ".")) || 2.0 : 2.0;
-        if (!Number.isFinite(ts) || !Number.isFinite(tt) || !Number.isFinite(dh)) continue;
+        if (!Number.isFinite(ts) || !Number.isFinite(tt) || !Number.isFinite(rawVal)) continue;
+        const isPhase = Math.abs(ts - tt) < 1e-9;
+        const dh = isPhase
+          ? rawVal
+          : isCpCol
+          ? Math.abs(rawVal) * (tt - ts)
+          : ts > tt
+          ? -Math.abs(rawVal)
+          : Math.abs(rawVal);
         parsed.push({
           id: nextId++,
-          name: r[0] || `Поток ${nextId}`,
-          is_phase_change: Math.abs(ts - tt) < 1e-9,
+          name: r[0] || `Поток ${nextId - 1}`,
+          is_phase_change: isPhase,
           h,
           cost: doc.project.default_cost_1,
           points: [
@@ -112,9 +262,15 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           ...d,
           project: { ...d.project, streams: [...d.project.streams, ...parsed] },
         }));
+        setPasteFeedback(`+${parsed.length} поток(ов) вставлено`);
+        window.setTimeout(() => setPasteFeedback(null), 3500);
+      } else {
+        setPasteFeedback("Не найдено строк формата: Имя | T_s | T_t | ΔH или CP");
+        window.setTimeout(() => setPasteFeedback(null), 4000);
       }
     } catch {
-      // Clipboard denied — ignore silently
+      setPasteFeedback("Нет доступа к буферу обмена");
+      window.setTimeout(() => setPasteFeedback(null), 3000);
     }
   };
 
@@ -187,16 +343,28 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         <div className="flex items-center gap-1 py-0.5">
           {tab === "streams" && (
             <>
+              {pasteFeedback && (
+                <span className="text-[10.5px] font-semibold mr-1" style={{ color: "var(--accent)" }}>
+                  {pasteFeedback}
+                </span>
+              )}
+              <button
+                className="cad-btn cad-btn-primary"
+                onClick={() => onOpenStreamEditor(null, true)}
+                title="Открыть мастер добавления потока (m·cp, Q, фазовый переход, формула H(T))"
+              >
+                <Plus size={11} /> Новый поток…
+              </button>
               <button className="cad-btn" onClick={() => addStream(true)} style={{ color: "var(--hot)" }}>
-                <Plus size={11} /> Горячий
+                + Гор.
               </button>
               <button className="cad-btn" onClick={() => addStream(false)} style={{ color: "var(--cold)" }}>
-                <Plus size={11} /> Холодный
+                + Хол.
               </button>
               <button
                 className="cad-btn"
                 onClick={handlePasteExcel}
-                title="Вставить строки из Excel (колонки: Имя | T_s | T_t | ΔH | h)"
+                title="Вставить строки из Excel (колонки: Имя | T_s | T_t | ΔH или m·cp | h)"
               >
                 <ClipboardPaste size={11} /> Из Excel
               </button>
@@ -246,36 +414,144 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 const isHot = streamKind(s) === "Hot";
                 const isSel = selected.kind === "stream" && selected.id === s.id;
                 const st = hen_eval.streams.find((x) => x.stream_id === s.id);
+                const ts = streamTs(s);
+                const tt = streamTt(s);
+                const dh = streamDh(s);
                 const mcp = streamMcp(s);
+                const isLinear2 = s.points.length === 2;
                 return (
                   <tr
                     key={s.id}
                     className={`cursor-pointer ${isSel ? "selected" : ""}`}
                     onClick={() => onSelect({ kind: "stream", id: s.id })}
+                    onDoubleClick={() => onOpenStreamEditor(s.id)}
                   >
                     <td className="num font-bold" style={{ color: isHot ? "var(--hot)" : "var(--cold)" }}>
                       {isHot ? "H" : "C"}
                       {s.id}
                     </td>
-                    <td className="font-medium max-w-[260px] truncate">{s.name || "—"}</td>
+                    <td className="min-w-[150px] max-w-[240px]">
+                      <InlineTextCell
+                        value={s.name}
+                        placeholder="Название потока"
+                        onCommit={(next) => updateStreamInline(s.id, (cur) => ({ ...cur, name: next }))}
+                      />
+                    </td>
                     <td style={{ color: isHot ? "var(--hot)" : "var(--cold)" }}>
                       {isHot ? "Гор." : "Хол."}
                       {s.is_phase_change ? " (фаз.)" : s.points.length > 2 ? ` (${s.points.length} т.)` : ""}
                     </td>
-                    <td className="num text-right">{streamTs(s).toFixed(2)}</td>
-                    <td className="num text-right">{streamTt(s).toFixed(2)}</td>
-                    <td className="num text-right font-semibold">{streamDh(s).toFixed(2)}</td>
-                    <td className="num text-right">{mcp !== null ? mcp.toFixed(3) : "∞"}</td>
-                    <td className="num text-right">{s.h.toFixed(2)}</td>
+                    <td className="w-[78px]">
+                      <InlineNumCell
+                        value={ts}
+                        disabled={!isLinear2}
+                        onCommit={(newTs) =>
+                          updateStreamInline(s.id, (cur) => {
+                            const phase = Math.abs(newTs - tt) < 1e-9;
+                            const newDh =
+                              phase || mcp === null
+                                ? dh
+                                : mcp * (tt - newTs);
+                            return {
+                              ...cur,
+                              is_phase_change: phase,
+                              points: [
+                                { temperature: newTs, enthalpy: 0 },
+                                { temperature: tt, enthalpy: newDh },
+                              ],
+                            };
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="w-[78px]">
+                      <InlineNumCell
+                        value={tt}
+                        disabled={!isLinear2}
+                        onCommit={(newTt) =>
+                          updateStreamInline(s.id, (cur) => {
+                            const phase = Math.abs(ts - newTt) < 1e-9;
+                            const newDh =
+                              phase || mcp === null
+                                ? dh
+                                : mcp * (newTt - ts);
+                            return {
+                              ...cur,
+                              is_phase_change: phase,
+                              points: [
+                                { temperature: ts, enthalpy: 0 },
+                                { temperature: newTt, enthalpy: newDh },
+                              ],
+                            };
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="w-[88px] font-semibold">
+                      <InlineNumCell
+                        value={dh}
+                        disabled={!isLinear2}
+                        onCommit={(newDh) =>
+                          updateStreamInline(s.id, (cur) => ({
+                            ...cur,
+                            points: [
+                              { temperature: ts, enthalpy: 0 },
+                              { temperature: tt, enthalpy: newDh },
+                            ],
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="w-[78px]">
+                      <InlineNumCell
+                        value={mcp}
+                        digits={3}
+                        disabled={!isLinear2 || s.is_phase_change}
+                        placeholder="∞"
+                        onCommit={(newCp) =>
+                          updateStreamInline(s.id, (cur) => {
+                            const cpPos = Math.max(1e-6, Math.abs(newCp));
+                            const newDh = cpPos * (tt - ts);
+                            return {
+                              ...cur,
+                              points: [
+                                { temperature: ts, enthalpy: 0 },
+                                { temperature: tt, enthalpy: newDh },
+                              ],
+                            };
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="w-[70px]">
+                      <InlineNumCell
+                        value={s.h}
+                        digits={2}
+                        onCommit={(newH) =>
+                          updateStreamInline(s.id, (cur) => ({ ...cur, h: Math.max(0.001, newH) }))
+                        }
+                      />
+                    </td>
                     <td
                       className="num text-right font-semibold"
                       style={{ color: st?.is_complete ? "var(--recovery)" : "var(--pinch)" }}
                     >
                       {st ? (st.is_complete ? "0.0 (OK)" : st.remaining_duty.toFixed(1)) : "—"}
                     </td>
-                    <td className="text-right">
+                    <td className="text-right whitespace-nowrap">
+                      <button
+                        className="cad-btn mr-1"
+                        title="Открыть редактор потока (кривая T–H, формула, r_f)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenStreamEditor(s.id);
+                        }}
+                      >
+                        <Pencil size={10} />
+                      </button>
                       <button
                         className="cad-btn"
+                        title="Удалить поток"
                         onClick={(e) => {
                           e.stopPropagation();
                           onUpdateDocument((d) => ({
@@ -284,6 +560,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                               ...d.project,
                               streams: d.project.streams.filter((x) => x.id !== s.id),
                             },
+                            splits: d.splits.filter((sp) => sp.stream_id !== s.id),
+                            exchangers: d.exchangers.filter(
+                              (ex) =>
+                                !(
+                                  ("ProcessStream" in ex.hot && ex.hot.ProcessStream.stream_id === s.id) ||
+                                  ("ProcessStream" in ex.cold && ex.cold.ProcessStream.stream_id === s.id)
+                                )
+                            ),
                           }));
                         }}
                       >
@@ -293,6 +577,83 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   </tr>
                 );
               })}
+              {/* Fast Inline-Add Stream Row (press Enter to add immediately) */}
+              <tr style={{ background: "var(--bg-panel)" }}>
+                <td className="num font-bold" style={{ color: "var(--accent)" }}>+</td>
+                <td>
+                  <input
+                    className="cad-input w-full text-[11px]"
+                    placeholder="Быстрый ввод: название потока…"
+                    value={qName}
+                    onChange={(e) => setQName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleQuickAddRow();
+                    }}
+                  />
+                </td>
+                <td>
+                  <button
+                    className="cad-btn text-[10px] py-0.5 px-1.5"
+                    title="Переключить ввод по m·cp или по мощности ΔH"
+                    onClick={() => setQValKind((k) => (k === "cp" ? "dh" : "cp"))}
+                  >
+                    {qValKind === "cp" ? "ввод m·cp" : "ввод |Q|"}
+                  </button>
+                </td>
+                <td>
+                  <input
+                    className="cad-input w-full num text-right text-[11px]"
+                    placeholder="T_s"
+                    value={qTs}
+                    onChange={(e) => setQTs(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleQuickAddRow();
+                    }}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="cad-input w-full num text-right text-[11px]"
+                    placeholder="T_t"
+                    value={qTt}
+                    onChange={(e) => setQTt(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleQuickAddRow();
+                    }}
+                  />
+                </td>
+                <td colSpan={2}>
+                  <input
+                    className="cad-input w-full num text-right text-[11px]"
+                    placeholder={qValKind === "cp" ? "m·cp (кВт/K)" : "|Q| (кВт)"}
+                    value={qVal}
+                    onChange={(e) => setQVal(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleQuickAddRow();
+                    }}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="cad-input w-full num text-right text-[11px]"
+                    placeholder="h"
+                    value={qH}
+                    onChange={(e) => setQH(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleQuickAddRow();
+                    }}
+                  />
+                </td>
+                <td colSpan={2} className="text-right">
+                  <button
+                    className="cad-btn cad-btn-primary"
+                    disabled={!qTs.trim() || !qTt.trim() || !qVal.trim()}
+                    onClick={handleQuickAddRow}
+                  >
+                    <Plus size={11} /> Добавить
+                  </button>
+                </td>
+              </tr>
             </tbody>
           </table>
         )}
@@ -385,6 +746,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               {doc.utilities.map((u) => {
                 const alloc = utility_placement.allocations.find((a) => a.utility_id === u.id);
                 const isSel = selected.kind === "utility" && selected.id === u.id;
+                const patchUtil = (partial: Partial<typeof u>) =>
+                  onUpdateDocument((d) => ({
+                    ...d,
+                    utilities: d.utilities.map((x) => (x.id === u.id ? { ...x, ...partial } : x)),
+                  }));
                 return (
                   <tr
                     key={u.id}
@@ -392,14 +758,36 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     onClick={() => onSelect({ kind: "utility", id: u.id })}
                   >
                     <td className="num font-bold">U{u.id}</td>
-                    <td className="font-medium">{u.name}</td>
-                    <td style={{ color: u.kind === "Hot" ? "var(--hot)" : "var(--cold)" }}>
-                      {u.kind === "Hot" ? "Горячая" : "Холодная"}
+                    <td className="min-w-[150px]">
+                      <InlineTextCell
+                        value={u.name}
+                        onCommit={(name) => patchUtil({ name })}
+                      />
                     </td>
-                    <td className="num text-right">{u.t_supply.toFixed(1)}</td>
-                    <td className="num text-right">{u.t_target.toFixed(1)}</td>
-                    <td className="num text-right">{u.h.toFixed(2)}</td>
-                    <td className="num text-right">{u.unit_cost.toFixed(1)}</td>
+                    <td>
+                      <select
+                        className="bg-transparent text-[11.5px] font-semibold outline-none cursor-pointer"
+                        style={{ color: u.kind === "Hot" ? "var(--hot)" : "var(--cold)" }}
+                        value={u.kind}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => patchUtil({ kind: e.target.value as "Hot" | "Cold" })}
+                      >
+                        <option value="Hot">Горячая</option>
+                        <option value="Cold">Холодная</option>
+                      </select>
+                    </td>
+                    <td className="w-[78px]">
+                      <InlineNumCell value={u.t_supply} digits={1} onCommit={(t_supply) => patchUtil({ t_supply })} />
+                    </td>
+                    <td className="w-[78px]">
+                      <InlineNumCell value={u.t_target} digits={1} onCommit={(t_target) => patchUtil({ t_target })} />
+                    </td>
+                    <td className="w-[70px]">
+                      <InlineNumCell value={u.h} digits={2} onCommit={(h) => patchUtil({ h: Math.max(0.001, h) })} />
+                    </td>
+                    <td className="w-[82px]">
+                      <InlineNumCell value={u.unit_cost} digits={1} onCommit={(unit_cost) => patchUtil({ unit_cost: Math.max(0, unit_cost) })} />
+                    </td>
                     <td className="num text-right font-semibold">{alloc ? alloc.assigned_duty_kw.toFixed(1) : "0.0"}</td>
                     <td className="num text-right">{alloc ? alloc.annual_cost.toFixed(0) : "0"}</td>
                     <td className="text-right">
