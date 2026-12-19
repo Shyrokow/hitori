@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Eye,
   EyeOff,
   ImagePlus,
@@ -13,6 +14,7 @@ import {
   Send,
   Settings,
   Sparkles,
+  Terminal,
   Trash2,
   Wrench,
   X,
@@ -20,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   getAiProviderPresets,
+  getMcpSetupInfo,
   runAiChatTurn,
   testAiConnection,
 } from "../../api/tauriBridge";
@@ -30,6 +33,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   KpiSnapshot,
+  McpSetupInfo,
   ProposedChangeSet,
   ProviderPresetInfo,
   ToolCallTrace,
@@ -48,42 +52,31 @@ const FALLBACK_PRESETS: ProviderPresetInfo[] = [
     supports_vision: true,
     preset_models: [
       "gemini-4-hydrogen",
+      "gemini-3.5-flash-lite",
+      "gemma-4-31b-it",
       "gemini-4-neon",
       "gemini-4-carbon",
-      "gemini-3.5-flash-lite",
     ],
-  },
-  {
-    kind: "OpenAi",
-    label_ru: "OpenAI",
-    default_base_url: "https://api.openai.com/v1",
-    default_model: "gpt-4.1-mini",
-    requires_api_key: true,
-    supports_vision: true,
-    preset_models: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o", "o4-mini"],
+    free_tier_hint_ru:
+      "Бесплатный ключ (Free Tier) в Google AI Studio — без карты для моделей Flash-Lite / Gemma",
+    key_url: "https://aistudio.google.com/apikey",
   },
   {
     kind: "OpenRouter",
     label_ru: "OpenRouter",
     default_base_url: "https://openrouter.ai/api/v1",
-    default_model: "google/gemini-2.5-flash",
+    default_model: "google/gemma-3-27b-it:free",
     requires_api_key: true,
     supports_vision: true,
     preset_models: [
+      "google/gemma-3-27b-it:free",
+      "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemini-2.5-flash",
       "anthropic/claude-sonnet-4",
-      "openai/gpt-4.1-mini",
-      "deepseek/deepseek-chat-v3-0324",
     ],
-  },
-  {
-    kind: "DeepSeek",
-    label_ru: "DeepSeek",
-    default_base_url: "https://api.deepseek.com/v1",
-    default_model: "deepseek-chat",
-    requires_api_key: true,
-    supports_vision: false,
-    preset_models: ["deepseek-chat", "deepseek-reasoner"],
+    free_tier_hint_ru:
+      "Бесплатные модели с суффиксом :free (ключ OpenRouter создаётся бесплатно)",
+    key_url: "https://openrouter.ai/keys",
   },
   {
     kind: "Ollama",
@@ -93,6 +86,31 @@ const FALLBACK_PRESETS: ProviderPresetInfo[] = [
     requires_api_key: false,
     supports_vision: true,
     preset_models: ["qwen2.5:14b", "qwen2.5:7b", "llama3.1:8b", "gemma3:12b"],
+    free_tier_hint_ru:
+      "100% бесплатно и оффлайн без ключей: установите Ollama и запустите ollama pull qwen2.5:14b",
+    key_url: "https://ollama.com/download",
+  },
+  {
+    kind: "OpenAi",
+    label_ru: "OpenAI",
+    default_base_url: "https://api.openai.com/v1",
+    default_model: "gpt-4.1-mini",
+    requires_api_key: true,
+    supports_vision: true,
+    preset_models: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o", "o4-mini"],
+    free_tier_hint_ru: "Платный API по факту использования (platform.openai.com)",
+    key_url: "https://platform.openai.com/api-keys",
+  },
+  {
+    kind: "DeepSeek",
+    label_ru: "DeepSeek",
+    default_base_url: "https://api.deepseek.com/v1",
+    default_model: "deepseek-chat",
+    requires_api_key: true,
+    supports_vision: false,
+    preset_models: ["deepseek-chat", "deepseek-reasoner"],
+    free_tier_hint_ru: "Недорогой облачный API DeepSeek (platform.deepseek.com)",
+    key_url: "https://platform.deepseek.com/api_keys",
   },
   {
     kind: "CustomOpenAi",
@@ -102,6 +120,9 @@ const FALLBACK_PRESETS: ProviderPresetInfo[] = [
     requires_api_key: false,
     supports_vision: true,
     preset_models: ["local-model"],
+    free_tier_hint_ru:
+      "Любой OpenAI-совместимый сервер (LM Studio, vLLM или корпоративный прокси)",
+    key_url: "",
   },
 ];
 
@@ -497,6 +518,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [presets, setPresets] = useState<ProviderPresetInfo[]>(FALLBACK_PRESETS);
   const [config, setConfig] = useState<AiConfig>(() => loadSavedConfig());
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"api" | "mcp">("api");
+  const [mcpInfo, setMcpInfo] = useState<McpSetupInfo | null>(null);
+  const [mcpClientTab, setMcpClientTab] = useState<"gemini" | "claude" | "cursor">("gemini");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [connCheck, setConnCheck] = useState<AiConnectionCheck | null>(null);
   const [checkingConn, setCheckingConn] = useState(false);
@@ -517,7 +542,24 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       .catch(() => {
         /* fallback presets already loaded */
       });
+    getMcpSetupInfo()
+      .then((info) => setMcpInfo(info))
+      .catch(() => {
+        /* ignore outside Tauri */
+      });
   }, []);
+
+  const copyText = (id: string, value: string) => {
+    navigator.clipboard
+      ?.writeText(value)
+      .then(() => {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+      })
+      .catch(() => {
+        /* ignore clipboard errors */
+      });
+  };
 
   useEffect(() => {
     try {
@@ -834,17 +876,33 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         </div>
       </div>
 
-      {/* Collapsible Provider & API Key Settings */}
+      {/* Collapsible Provider / Free Tier & Subscription (MCP) Settings */}
       {showSettings && (
         <div
-          className="px-2.5 py-2 border-b space-y-2 text-[11px] shrink-0 overflow-y-auto max-h-[55%]"
+          className="px-2.5 py-2 border-b space-y-2 text-[11px] shrink-0 overflow-y-auto max-h-[62%]"
           style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
         >
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-[11px]">Подключение к LLM</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className={`cad-btn px-2 py-0.5 text-[10.5px] ${settingsTab === "api" ? "cad-btn-primary" : ""}`}
+                onClick={() => setSettingsTab("api")}
+              >
+                <PlugZap size={11} /> API / Бесплатно / Ollama
+              </button>
+              <button
+                type="button"
+                className={`cad-btn px-2 py-0.5 text-[10.5px] ${settingsTab === "mcp" ? "cad-btn-primary" : ""}`}
+                onClick={() => setSettingsTab("mcp")}
+                title="Подключение к вашей подписке Gemini CLI / Claude Desktop / Cursor / Antigravity через MCP"
+              >
+                <Terminal size={11} /> Подписка (MCP)
+              </button>
+            </div>
             <button
               type="button"
-              className="text-[10px] underline"
+              className="text-[10px] underline shrink-0"
               style={{ color: "var(--text-muted)" }}
               onClick={() => setShowSettings(false)}
             >
@@ -852,134 +910,307 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </button>
           </div>
 
-          <label className="block space-y-0.5">
-            <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-              Провайдер
-            </span>
-            <select
-              className="cad-input w-full text-[11px]"
-              value={config.provider}
-              onChange={(e) => handleSelectProvider(e.target.value as AiProviderKind)}
-            >
-              {presets.map((p) => (
-                <option key={p.kind} value={p.kind}>
-                  {p.label_ru}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block space-y-0.5">
-            <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-              Модель
-            </span>
-            <input
-              type="text"
-              list="hitori-ai-models"
-              className="cad-input w-full text-[11px] font-mono"
-              value={config.model}
-              onChange={(e) => setConfig((c) => ({ ...c, model: e.target.value }))}
-              placeholder={activePreset.default_model}
-            />
-            <datalist id="hitori-ai-models">
-              {modelOptions.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-            <div className="flex flex-wrap gap-1 pt-0.5">
-              {activePreset.preset_models.slice(0, 4).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className="px-1.5 py-0.5 rounded-xs border text-[9.5px] font-mono"
-                  style={{
-                    background: config.model === m ? "var(--accent-soft)" : "var(--bg-panel)",
-                    borderColor: config.model === m ? "var(--accent)" : "var(--border)",
-                    color: config.model === m ? "var(--accent)" : "var(--text-secondary)",
-                  }}
-                  onClick={() => setConfig((c) => ({ ...c, model: m }))}
+          {settingsTab === "api" ? (
+            <>
+              <label className="block space-y-0.5">
+                <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                  Провайдер
+                </span>
+                <select
+                  className="cad-input w-full text-[11px]"
+                  value={config.provider}
+                  onChange={(e) => handleSelectProvider(e.target.value as AiProviderKind)}
                 >
-                  {m}
-                </button>
-              ))}
-            </div>
-          </label>
+                  {presets.map((p) => (
+                    <option key={p.kind} value={p.kind}>
+                      {p.label_ru}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="block space-y-0.5">
-            <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-              API-ключ{" "}
-              {!activePreset.requires_api_key && (
-                <span style={{ color: "var(--text-muted)" }}>(необязателен для локального сервера)</span>
-              )}
-            </span>
-            <div className="flex gap-1">
-              <input
-                type={showKey ? "text" : "password"}
-                className="cad-input flex-1 text-[11px] font-mono"
-                value={config.api_key}
-                onChange={(e) => setConfig((c) => ({ ...c, api_key: e.target.value }))}
-                placeholder={
-                  activePreset.requires_api_key ? "Вставьте ваш API-ключ..." : "Оставьте пустым для Ollama"
-                }
-              />
-              <button
-                type="button"
-                className="cad-btn px-1.5"
-                onClick={() => setShowKey((v) => !v)}
-                title={showKey ? "Скрыть ключ" : "Показать ключ"}
+              {/* Free Tier / Local Quick-Start Hint */}
+              <div
+                className="p-1.5 rounded-xs border text-[10px] space-y-1"
+                style={{
+                  background: "var(--bg-panel)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-secondary)",
+                }}
               >
-                {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
-              </button>
-            </div>
-          </label>
+                <div>{activePreset.free_tier_hint_ru}</div>
+                {activePreset.key_url && (
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono truncate" style={{ color: "var(--accent)" }}>
+                      {activePreset.key_url}
+                    </span>
+                    <button
+                      type="button"
+                      className="cad-btn px-1.5 py-0.5 text-[9.5px] shrink-0"
+                      onClick={() => copyText("key-url", activePreset.key_url)}
+                    >
+                      {copiedId === "key-url" ? <Check size={10} /> : <Copy size={10} />}
+                      {copiedId === "key-url" ? "Скопировано" : "URL"}
+                    </button>
+                  </div>
+                )}
+              </div>
 
-          <label className="block space-y-0.5">
-            <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-              Base URL (по умолчанию: {activePreset.default_base_url})
-            </span>
-            <input
-              type="text"
-              className="cad-input w-full text-[10.5px] font-mono"
-              value={config.base_url ?? ""}
-              onChange={(e) =>
-                setConfig((c) => ({
-                  ...c,
-                  base_url: e.target.value.trim() ? e.target.value : null,
-                }))
-              }
-              placeholder={activePreset.default_base_url}
-            />
-          </label>
+              <label className="block space-y-0.5">
+                <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                  Модель
+                </span>
+                <input
+                  type="text"
+                  list="hitori-ai-models"
+                  className="cad-input w-full text-[11px] font-mono"
+                  value={config.model}
+                  onChange={(e) => setConfig((c) => ({ ...c, model: e.target.value }))}
+                  placeholder={activePreset.default_model}
+                />
+                <datalist id="hitori-ai-models">
+                  {modelOptions.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {activePreset.preset_models.slice(0, 5).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className="px-1.5 py-0.5 rounded-xs border text-[9.5px] font-mono"
+                      style={{
+                        background: config.model === m ? "var(--accent-soft)" : "var(--bg-panel)",
+                        borderColor: config.model === m ? "var(--accent)" : "var(--border)",
+                        color: config.model === m ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                      onClick={() => setConfig((c) => ({ ...c, model: m }))}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </label>
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <button
-              type="button"
-              className="cad-btn cad-btn-primary px-2.5 py-1 text-[10.5px]"
-              disabled={checkingConn}
-              onClick={handleTestConnection}
-            >
-              {checkingConn ? (
-                <Loader2 size={11} className="animate-spin" />
-              ) : (
-                <PlugZap size={11} />
+              <label className="block space-y-0.5">
+                <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                  API-ключ{" "}
+                  {!activePreset.requires_api_key && (
+                    <span style={{ color: "var(--text-muted)" }}>(необязателен для локального сервера)</span>
+                  )}
+                </span>
+                <div className="flex gap-1">
+                  <input
+                    type={showKey ? "text" : "password"}
+                    className="cad-input flex-1 text-[11px] font-mono"
+                    value={config.api_key}
+                    onChange={(e) => setConfig((c) => ({ ...c, api_key: e.target.value }))}
+                    placeholder={
+                      activePreset.requires_api_key ? "Вставьте ваш API-ключ..." : "Оставьте пустым для Ollama"
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="cad-btn px-1.5"
+                    onClick={() => setShowKey((v) => !v)}
+                    title={showKey ? "Скрыть ключ" : "Показать ключ"}
+                  >
+                    {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
+                  </button>
+                </div>
+              </label>
+
+              <label className="block space-y-0.5">
+                <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                  Base URL (по умолчанию: {activePreset.default_base_url})
+                </span>
+                <input
+                  type="text"
+                  className="cad-input w-full text-[10.5px] font-mono"
+                  value={config.base_url ?? ""}
+                  onChange={(e) =>
+                    setConfig((c) => ({
+                      ...c,
+                      base_url: e.target.value.trim() ? e.target.value : null,
+                    }))
+                  }
+                  placeholder={activePreset.default_base_url}
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <button
+                  type="button"
+                  className="cad-btn cad-btn-primary px-2.5 py-1 text-[10.5px]"
+                  disabled={checkingConn}
+                  onClick={handleTestConnection}
+                >
+                  {checkingConn ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : (
+                    <PlugZap size={11} />
+                  )}
+                  Проверить подключение
+                </button>
+                <span className="text-[9.5px] text-right" style={{ color: "var(--text-muted)" }}>
+                  Ключ хранится только локально
+                </span>
+              </div>
+
+              {connCheck && (
+                <div className="space-y-1">
+                  <div
+                    className="p-1.5 rounded-xs border text-[10.5px]"
+                    style={{
+                      background: connCheck.ok ? "var(--recovery-soft)" : "var(--hot-soft)",
+                      borderColor: connCheck.ok ? "var(--recovery)" : "var(--danger)",
+                      color: connCheck.ok ? "var(--recovery)" : "var(--danger)",
+                    }}
+                  >
+                    {connCheck.message}
+                  </div>
+                  {connCheck.ok && connCheck.available_models.length > 0 && (
+                    <div className="space-y-0.5">
+                      <div className="text-[9.5px]" style={{ color: "var(--text-muted)" }}>
+                        Доступные модели (кликните для выбора):
+                      </div>
+                      <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                        {connCheck.available_models.slice(0, 24).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className="px-1.5 py-0.5 rounded-xs border text-[9.5px] font-mono"
+                            style={{
+                              background: config.model === m ? "var(--accent-soft)" : "var(--bg-panel)",
+                              borderColor: config.model === m ? "var(--accent)" : "var(--border)",
+                              color: config.model === m ? "var(--accent)" : "var(--text-secondary)",
+                            }}
+                            onClick={() => setConfig((c) => ({ ...c, model: m }))}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
-              Проверить подключение
-            </button>
-            <span className="text-[9.5px] text-right" style={{ color: "var(--text-muted)" }}>
-              Ключ хранится только локально
-            </span>
-          </div>
+            </>
+          ) : (
+            /* Subscription MCP Setup Tab */
+            <div className="space-y-2 text-[10.5px]">
+              <p className="leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Используйте уже оплаченную подписку <b>Gemini CLI</b>, <b>Claude Desktop</b>,{" "}
+                <b>Cursor</b> или <b>Antigravity</b> без оплаты API: локальный сервер{" "}
+                <code>hitori-mcp.exe</code> открывает <b>20 инженерных инструментов</b> ядра{" "}
+                <code>hint-core</code>.
+              </p>
 
-          {connCheck && (
-            <div
-              className="p-1.5 rounded-xs border text-[10.5px]"
-              style={{
-                background: connCheck.ok ? "var(--recovery-soft)" : "var(--hot-soft)",
-                borderColor: connCheck.ok ? "var(--recovery)" : "var(--danger)",
-                color: connCheck.ok ? "var(--recovery)" : "var(--danger)",
-              }}
-            >
-              {connCheck.message}
+              <div
+                className="p-1.5 rounded-xs border text-[10px] space-y-0.5"
+                style={{
+                  background: mcpInfo?.binary_exists ? "var(--recovery-soft)" : "var(--pinch-soft)",
+                  borderColor: mcpInfo?.binary_exists ? "var(--recovery)" : "var(--pinch)",
+                  color: mcpInfo?.binary_exists ? "var(--recovery)" : "var(--pinch)",
+                }}
+              >
+                <div className="font-semibold">
+                  {mcpInfo?.binary_exists
+                    ? "✓ Сервер hitori-mcp.exe найден рядом с Hitori.exe"
+                    : "⚠ Положите hitori-mcp.exe в ту же папку, что и Hitori.exe"}
+                </div>
+                {mcpInfo && (
+                  <div className="font-mono text-[9.5px] break-all opacity-90">
+                    {mcpInfo.binary_path}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ["gemini", "Gemini CLI"],
+                    ["claude", "Claude Desktop"],
+                    ["cursor", "Cursor / AGY"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`cad-btn flex-1 justify-center py-0.5 text-[10px] ${
+                      mcpClientTab === key ? "cad-btn-active" : ""
+                    }`}
+                    onClick={() => setMcpClientTab(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                {mcpClientTab === "gemini" && (
+                  <>
+                    Добавьте в <code>~/.gemini/settings.json</code>:
+                  </>
+                )}
+                {mcpClientTab === "claude" && (
+                  <>
+                    Добавьте в <code>%APPDATA%\Claude\claude_desktop_config.json</code>:
+                  </>
+                )}
+                {mcpClientTab === "cursor" && (
+                  <>
+                    Добавьте в <code>.cursor/mcp.json</code> или настройки MCP Antigravity:
+                  </>
+                )}
+              </div>
+
+              <div className="relative">
+                <pre
+                  className="p-2 rounded-xs border font-mono text-[9.5px] overflow-x-auto leading-snug"
+                  style={{
+                    background: "var(--bg-panel)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-main)",
+                  }}
+                >
+                  {mcpClientTab === "gemini"
+                    ? mcpInfo?.gemini_cli_json ?? "{}"
+                    : mcpClientTab === "claude"
+                      ? mcpInfo?.claude_desktop_json ?? "{}"
+                      : mcpInfo?.cursor_antigravity_json ?? "{}"}
+                </pre>
+                <button
+                  type="button"
+                  className="cad-btn absolute top-1.5 right-1.5 px-1.5 py-0.5 text-[9.5px]"
+                  onClick={() =>
+                    copyText(
+                      "mcp-json",
+                      mcpClientTab === "gemini"
+                        ? mcpInfo?.gemini_cli_json ?? ""
+                        : mcpClientTab === "claude"
+                          ? mcpInfo?.claude_desktop_json ?? ""
+                          : mcpInfo?.cursor_antigravity_json ?? ""
+                    )
+                  }
+                >
+                  {copiedId === "mcp-json" ? <Check size={10} /> : <Copy size={10} />}
+                  {copiedId === "mcp-json" ? "Скопировано" : "Копировать"}
+                </button>
+              </div>
+
+              <div
+                className="p-1.5 rounded-xs border text-[10px] leading-snug"
+                style={{
+                  background: "var(--bg-panel)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <b>Как работать:</b> сохраните проект в <code>.hitori.json</code> (Ctrl+S) и попросите
+                ваш ИИ-клиент по подписке открыть и оптимизировать его через MCP-сервер <code>hitori</code>.
+                После сохранения Hitori сам заметит изменения и предложит обновить схему в 1 клик!
+              </div>
             </div>
           )}
         </div>
@@ -1004,21 +1235,39 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
               {needsKey && (
                 <div
-                  className="p-2 rounded-xs border flex items-center justify-between gap-2 text-[10.5px]"
+                  className="p-2 rounded-xs border space-y-1.5 text-[10.5px]"
                   style={{
                     background: "var(--pinch-soft)",
                     borderColor: "var(--pinch)",
                     color: "var(--pinch)",
                   }}
                 >
-                  <span>Укажите API-ключ ({activePreset.label_ru}) или выберите локальный Ollama.</span>
-                  <button
-                    type="button"
-                    className="cad-btn shrink-0 px-2 py-0.5 text-[10px]"
-                    onClick={() => setShowSettings(true)}
-                  >
-                    Настроить
-                  </button>
+                  <div>
+                    Подключите <b>бесплатный ключ Google AI Studio</b>, локальный <b>Ollama</b> или
+                    вашу <b>подписку через MCP</b>.
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      className="cad-btn px-2 py-0.5 text-[10px]"
+                      onClick={() => {
+                        setSettingsTab("api");
+                        setShowSettings(true);
+                      }}
+                    >
+                      <PlugZap size={10} /> Бесплатный ключ / Ollama
+                    </button>
+                    <button
+                      type="button"
+                      className="cad-btn px-2 py-0.5 text-[10px]"
+                      onClick={() => {
+                        setSettingsTab("mcp");
+                        setShowSettings(true);
+                      }}
+                    >
+                      <Terminal size={10} /> Подписка (MCP)
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
