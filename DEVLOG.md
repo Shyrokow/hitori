@@ -177,6 +177,10 @@
    * Подтверждены формула Бата 1–1, метод Холла–Ахмада–Смита (1990) для $\phi$-взвешивания разнородных спецификаций и нестандартная формула годовой амортизации HINT 2.2 ($\text{Lang} \cdot \sum_{k=0}^{\lceil N \rceil - 1} (C_{\text{cap}}/N)(1+i)^k$).
 5. **Полная расшифровка бинарного `.int` v22 (`FUN_0044da30`):**
    * Задокументированы все 8 секций файла: `Header`, `CCorriente`, `CCambiador`, `CCorrienteBifurcada`, `LOGFONT`, `CServicios`, `CAreaIntegridad` и `CEscenario`.
+6. **Консолидация и синхронизация всей документации проекта:**
+   * Создан единый мастер-документ проекта **[docs/MASTER_PROJECT_DOC.md](docs/MASTER_PROJECT_DOC.md)** (паспорт, карта всей документации, архитектура, сводка теории и Ghidra, матрица готовности `HINT 2.2 vs Hitori v2.0 vs v2.1`, сборка/тесты и дорожная карта).
+   * Отчёт [docs/GHIDRA_RE_REPORT.md](docs/GHIDRA_RE_REPORT.md) дополнен Приложением А — картой ключевых адресов и функций `IntEn.exe`.
+   * Синхронизированы со статусом `Hitori` v2.0 и итогами Ghidra все ранее созданные документы: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HINT_ORIGINAL_SPEC.md](docs/HINT_ORIGINAL_SPEC.md), [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md), [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md), [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md), [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) и [README.md](README.md).
 
 ### Следующие шаги (открытый бэклог)
 * [ ] Ветка `feat/hint-exact-hx-and-splits`: переработка теплообменников (4 режима × 5 типов концов + итеративный решатель сети) и интервального расщепления потоков (`T_from`, `T_to_1`, `T_to_2`, ползунок `% / m·cp / H`, `Calculate temperatures`) в `hint-core` + `src-tauri` + `ui/`, синхронизация точных 22/33/6 стоимостных таблиц и расширение `.int` импорта/экспорта.
