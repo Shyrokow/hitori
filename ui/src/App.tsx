@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -53,48 +53,86 @@ import {
   sweepDtMin,
   updateExchanger,
 } from "./api/tauriBridge";
-import {
-  CascadeView,
-  CompositeCurvesView,
-  DfpView,
-  ExergyView,
-  GccView,
-  RetrofitView,
-  SensitivityView,
-  SuperTargetView,
-} from "./components/charts/EngineeringCharts";
-import { AiAssistantPanel, type PendingAiPrompt } from "./components/dock/AiAssistantPanel";
-import { BottomDock } from "./components/dock/BottomDock";
+import type { PendingAiPrompt } from "./components/dock/AiAssistantPanel";
+import { BottomDock, type NetworkBaseline } from "./components/dock/BottomDock";
 import { InspectorPanel } from "./components/dock/InspectorPanel";
 import { ProjectExplorer } from "./components/dock/ProjectExplorer";
 import {
   GridDiagramCanvas,
   type GridToolMode,
+  type RecentFileEntry,
   type SelectedEntity,
 } from "./components/grid/GridDiagramCanvas";
-import {
-  CostAndLangModal,
-  FeasibilityModal,
-  HtcWizardModal,
-  IntegrityAreasModal,
-  ReportModal,
-  ThermalVerifyModal,
-} from "./components/modals/WorkstationModals";
-import { ExchangerSpecModal } from "./components/modals/ExchangerSpecModal";
+
+// Code-split heavy chart views, AI drawer, and modals into lazy chunks for fast startup
+const AiAssistantPanel = lazy(() =>
+  import("./components/dock/AiAssistantPanel").then((m) => ({ default: m.AiAssistantPanel }))
+);
+const CompositeCurvesView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.CompositeCurvesView }))
+);
+const GccView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.GccView }))
+);
+const CascadeView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.CascadeView }))
+);
+const DfpView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.DfpView }))
+);
+const SuperTargetView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.SuperTargetView }))
+);
+const ExergyView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.ExergyView }))
+);
+const RetrofitView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.RetrofitView }))
+);
+const SensitivityView = lazy(() =>
+  import("./components/charts/EngineeringCharts").then((m) => ({ default: m.SensitivityView }))
+);
+const CostAndLangModal = lazy(() =>
+  import("./components/modals/WorkstationModals").then((m) => ({ default: m.CostAndLangModal }))
+);
+const FeasibilityModal = lazy(() =>
+  import("./components/modals/WorkstationModals").then((m) => ({ default: m.FeasibilityModal }))
+);
+const HtcWizardModal = lazy(() =>
+  import("./components/modals/WorkstationModals").then((m) => ({ default: m.HtcWizardModal }))
+);
+const IntegrityAreasModal = lazy(() =>
+  import("./components/modals/WorkstationModals").then((m) => ({ default: m.IntegrityAreasModal }))
+);
+const ReportModal = lazy(() =>
+  import("./components/modals/WorkstationModals").then((m) => ({ default: m.ReportModal }))
+);
+const ThermalVerifyModal = lazy(() =>
+  import("./components/modals/WorkstationModals").then((m) => ({ default: m.ThermalVerifyModal }))
+);
+const ExchangerSpecModal = lazy(() =>
+  import("./components/modals/ExchangerSpecModal").then((m) => ({ default: m.ExchangerSpecModal }))
+);
+const SplitStreamModal = lazy(() =>
+  import("./components/modals/SplitStreamModal").then((m) => ({ default: m.SplitStreamModal }))
+);
+const GridFormatModal = lazy(() =>
+  import("./components/modals/GridFormatAndPlotsModals").then((m) => ({ default: m.GridFormatModal }))
+);
+const MorePlotsModal = lazy(() =>
+  import("./components/modals/GridFormatAndPlotsModals").then((m) => ({ default: m.MorePlotsModal }))
+);
+const NewProjectModal = lazy(() =>
+  import("./components/modals/ProjectAuthoringModals").then((m) => ({ default: m.NewProjectModal }))
+);
+const StreamEditorModal = lazy(() =>
+  import("./components/modals/ProjectAuthoringModals").then((m) => ({ default: m.StreamEditorModal }))
+);
 import {
   DEFAULT_GRID_FORMAT,
-  GridFormatModal,
-  MorePlotsModal,
-  type GridFormatSettings,
-} from "./components/modals/GridFormatAndPlotsModals";
-import {
-  NewProjectModal,
-  StreamEditorModal,
-} from "./components/modals/ProjectAuthoringModals";
-import { SplitStreamModal } from "./components/modals/SplitStreamModal";
-import {
   defaultPhysicalProps,
   type ExchangerSide,
+  type GridFormatSettings,
   type HeatExchanger,
   type HeatLoadLoop,
   type HeatLoadPath,
@@ -152,6 +190,8 @@ type ActiveModal =
 const AUTOSAVE_DOC_KEY = "hitori_autosave_doc_v1";
 const AUTOSAVE_CFG_KEY = "hitori_autosave_minutes_v1";
 const GRID_FORMAT_KEY = "hitori_grid_format_v1";
+const RECENT_FILES_KEY = "hitori_recent_files_v1";
+const RIGHT_WIDTH_KEY = "hitori_right_width_v1";
 
 interface AutosavePayload {
   savedAt: string;
@@ -191,9 +231,32 @@ export function App() {
   const [showLeftDock, setShowLeftDock] = useState(true);
   const [showRightDock, setShowRightDock] = useState(true);
   const [rightDockTab, setRightDockTab] = useState<"inspector" | "ai">("inspector");
+  const [rightWidth, setRightWidth] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem(RIGHT_WIDTH_KEY));
+      if (Number.isFinite(raw) && raw >= 280 && raw <= 620) return raw;
+    } catch {
+      // ignore
+    }
+    return 360;
+  });
   const [pendingAiPrompt, setPendingAiPrompt] = useState<PendingAiPrompt | null>(null);
   const [showBottomDock, setShowBottomDock] = useState(true);
   const [bottomHeight, setBottomHeight] = useState(225);
+  const [hoveredStreamId, setHoveredStreamId] = useState<number | null>(null);
+  const [baseline, setBaseline] = useState<NetworkBaseline | null>(null);
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(RECENT_FILES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as RecentFileEntry[];
+        if (Array.isArray(parsed)) return parsed.slice(0, 8);
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
 
   // Grid & selection state
   const [selected, setSelected] = useState<SelectedEntity>({ kind: "none" });
@@ -261,6 +324,8 @@ export function App() {
 
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(225);
+  const dragStartX = useRef<number | null>(null);
+  const dragStartWidth = useRef<number>(360);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   // Sync theme attribute on <html>
@@ -530,22 +595,83 @@ export function App() {
     }
   }, []);
 
+  const recordRecentFile = useCallback((path: string, title: string) => {
+    if (!path) return;
+    const name = path.split(/[\\/]/).pop() ?? path;
+    const openedAt = new Date().toLocaleTimeString("ru-RU", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    setRecentFiles((prev) => {
+      const next = [
+        { path, name, title: title || name, openedAt },
+        ...prev.filter((x) => x.path.toLowerCase() !== path.toLowerCase()),
+      ].slice(0, 8);
+      try {
+        localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenPath = useCallback(
+    async (path: string) => {
+      try {
+        setBusyMsg("Чтение файла проекта…");
+        const res = path.toLowerCase().endsWith(".int")
+          ? await openIntFile(path)
+          : await openJsonFile(path);
+        setSelectedSamplePath("");
+        loadFreshAnalysis(res, path);
+        setBaseline(null);
+        recordRecentFile(path, res.document.title);
+      } catch (err) {
+        setErrorMsg(`Не удалось открыть файл: ${String(err)}`);
+      } finally {
+        setBusyMsg(null);
+      }
+    },
+    [recordRecentFile]
+  );
+
   const handleOpenFile = useCallback(async () => {
     try {
       const path = await pickOpenProjectFile();
       if (!path) return;
-      setBusyMsg("Чтение файла проекта…");
-      const res = path.toLowerCase().endsWith(".int")
-        ? await openIntFile(path)
-        : await openJsonFile(path);
-      setSelectedSamplePath("");
-      loadFreshAnalysis(res, path);
+      await handleOpenPath(path);
     } catch (err) {
       setErrorMsg(`Не удалось открыть файл: ${String(err)}`);
-    } finally {
-      setBusyMsg(null);
     }
-  }, []);
+  }, [handleOpenPath]);
+
+  const handlePinBaseline = useCallback(() => {
+    if (!analysis) return;
+    const ev = analysis.hen_eval;
+    setBaseline({
+      label: analysis.document.title || "Базовая сеть",
+      pinnedAt: new Date().toLocaleTimeString("ru-RU", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }),
+      dtMin: analysis.document.project.dt_min,
+      numExchangers: ev.exchangers.length,
+      numSplits: analysis.document.splits.length,
+      totalHotUtility: ev.total_hot_utility,
+      totalColdUtility: ev.total_cold_utility,
+      totalRecuperated: ev.total_recuperated_duty,
+      totalArea: ev.total_area,
+      totalCapex: ev.total_capital_cost,
+      totalOpex: ev.total_operating_cost,
+      totalAnnualCost: ev.total_annual_cost,
+      totalPinchPenalty: ev.total_pinch_penalty,
+      errorCount: ev.issues.filter((i) => i.severity === "Error").length,
+      warningCount: ev.issues.filter((i) => i.severity === "Warning").length,
+    });
+    showToast("📌 Базовый вариант сети зафиксирован");
+  }, [analysis, showToast]);
 
   const handleLoadSample = useCallback(async (path: string) => {
     if (!path) return;
@@ -580,11 +706,12 @@ export function App() {
         // ignore
       }
       const base = path.split(/[\\/]/).pop() ?? path;
+      recordRecentFile(path, analysis.document.title);
       showToast(`✓ Сохранено: ${base}`);
     } catch (err) {
       setErrorMsg(`Ошибка сохранения: ${String(err)}`);
     }
-  }, [analysis, showToast]);
+  }, [analysis, recordRecentFile, showToast]);
 
   const handleSaveProject = useCallback(async () => {
     if (!analysis) return;
@@ -1089,114 +1216,163 @@ export function App() {
     window.addEventListener("mouseup", onUp);
   };
 
+  // Right dock horizontal resize drag
+  const onStartRightDrag = (e: React.MouseEvent) => {
+    dragStartX.current = e.clientX;
+    dragStartWidth.current = rightWidth;
+    const onMove = (ev: MouseEvent) => {
+      if (dragStartX.current === null) return;
+      const dx = dragStartX.current - ev.clientX;
+      const next = Math.max(280, Math.min(620, dragStartWidth.current + dx));
+      setRightWidth(next);
+    };
+    const onUp = () => {
+      dragStartX.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      try {
+        localStorage.setItem(RIGHT_WIDTH_KEY, String(rightWidth));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RIGHT_WIDTH_KEY, String(rightWidth));
+    } catch {
+      // ignore
+    }
+  }, [rightWidth]);
+
   // Render any tab view (reused for primary pane & split-view secondary pane!)
   const renderTabContent = (tab: MainTab) => {
     if (!analysis) return null;
-    switch (tab) {
-      case "grid":
-        return (
-          <GridDiagramCanvas
-            analysis={analysis}
-            selected={selected}
-            onSelect={setSelected}
-            toolMode={toolMode}
-            onToolModeChange={setToolMode}
-            showUtilities={showUtilitiesOnGrid}
-            onToggleUtilities={() => setShowUtilitiesOnGrid((v) => !v)}
-            format={gridFormat}
-            onOpenFormatModal={() => setModal({ kind: "gridFormat" })}
-            highlightedLoop={highlightedLoop}
-            highlightedPath={highlightedPath}
-            onClearHighlight={() => {
-              setHighlightedLoop(null);
-              setHighlightedPath(null);
-            }}
-            onOpenNewExchangerSpec={(hot, cold) =>
-              setModal({ kind: "exchangerSpec", exchangerId: null, hot, cold })
-            }
-            onOpenEditExchangerSpec={(exchangerId) =>
-              setModal({ kind: "exchangerSpec", exchangerId })
-            }
-            onOpenSplitModal={(streamId, initialTFrom) =>
-              setModal({ kind: "split", streamId, initialTFrom })
-            }
-            onOpenStreamEditor={(streamId, initialIsHot) =>
-              setModal({ kind: "streamEditor", streamId, initialIsHot })
-            }
-            onOpenNewProject={() => setModal({ kind: "newProject" })}
-            onOpenProjectFile={() => void handleOpenFile()}
-            onLoadDemo={() => void handleNewDemo()}
-            onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
-            onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
-            onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
-            onRemoveExchanger={(exchangerId) => void handleRemoveExchanger(exchangerId)}
-            onMoveExchangerPos={(exchangerId, diagramXHot, diagramXCold) => {
-              handleUpdateDocument((d) => ({
-                ...d,
-                exchangers: d.exchangers.map((ex) =>
-                  ex.id === exchangerId
-                    ? {
-                        ...ex,
-                        diagram_x: diagramXHot === null && diagramXCold === null ? null : ex.diagram_x,
-                        diagram_x_hot: diagramXHot,
-                        diagram_x_cold: diagramXCold,
-                      }
-                    : ex
-                ),
-              }));
-            }}
-            onRemoveStream={(streamId) => {
-              handleUpdateDocument((d) => ({
-                ...d,
-                project: {
-                  ...d.project,
-                  streams: d.project.streams.filter((s) => s.id !== streamId),
-                },
-                splits: d.splits.filter((sp) => sp.stream_id !== streamId),
-                exchangers: d.exchangers.filter(
-                  (ex) =>
-                    !(
-                      ("ProcessStream" in ex.hot && ex.hot.ProcessStream.stream_id === streamId) ||
-                      ("ProcessStream" in ex.cold && ex.cold.ProcessStream.stream_id === streamId)
-                    )
-                ),
-              }));
-              setSelected({ kind: "none" });
-            }}
-            onRemoveUtility={(utilityId) => {
-              handleUpdateDocument((d) => ({
-                ...d,
-                utilities: d.utilities.filter((u) => u.id !== utilityId),
-                exchangers: d.exchangers.filter(
-                  (ex) =>
-                    !(
-                      ("Utility" in ex.hot && ex.hot.Utility.utility_id === utilityId) ||
-                      ("Utility" in ex.cold && ex.cold.Utility.utility_id === utilityId)
-                    )
-                ),
-              }));
-              setSelected({ kind: "none" });
-            }}
-            onApplyShift={handleApplyShift}
-          />
-        );
-      case "composite":
-        return <CompositeCurvesView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
-      case "gcc":
-        return <GccView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
-      case "cascade":
-        return <CascadeView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
-      case "dfp":
-        return <DfpView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
-      case "supertarget":
-        return <SuperTargetView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
-      case "exergy":
-        return <ExergyView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
-      case "retrofit":
-        return <RetrofitView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
-      case "sensitivity":
-        return <SensitivityView analysis={analysis} onUpdateDocument={handleUpdateDocument} />;
+    if (tab === "grid") {
+      return (
+        <GridDiagramCanvas
+          analysis={analysis}
+          selected={selected}
+          onSelect={setSelected}
+          onHoverStream={setHoveredStreamId}
+          recentFiles={recentFiles}
+          onOpenRecentFile={(p) => void handleOpenPath(p)}
+          toolMode={toolMode}
+          onToolModeChange={setToolMode}
+          showUtilities={showUtilitiesOnGrid}
+          onToggleUtilities={() => setShowUtilitiesOnGrid((v) => !v)}
+          format={gridFormat}
+          onOpenFormatModal={() => setModal({ kind: "gridFormat" })}
+          highlightedLoop={highlightedLoop}
+          highlightedPath={highlightedPath}
+          onClearHighlight={() => {
+            setHighlightedLoop(null);
+            setHighlightedPath(null);
+          }}
+          onOpenNewExchangerSpec={(hot, cold) =>
+            setModal({ kind: "exchangerSpec", exchangerId: null, hot, cold })
+          }
+          onOpenEditExchangerSpec={(exchangerId) =>
+            setModal({ kind: "exchangerSpec", exchangerId })
+          }
+          onOpenSplitModal={(streamId, initialTFrom) =>
+            setModal({ kind: "split", streamId, initialTFrom })
+          }
+          onOpenStreamEditor={(streamId, initialIsHot) =>
+            setModal({ kind: "streamEditor", streamId, initialIsHot })
+          }
+          onOpenNewProject={() => setModal({ kind: "newProject" })}
+          onOpenProjectFile={() => void handleOpenFile()}
+          onLoadDemo={() => void handleNewDemo()}
+          onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
+          onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
+          onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
+          onRemoveExchanger={(exchangerId) => void handleRemoveExchanger(exchangerId)}
+          onMoveExchangerPos={(exchangerId, diagramXHot, diagramXCold) => {
+            handleUpdateDocument((d) => ({
+              ...d,
+              exchangers: d.exchangers.map((ex) =>
+                ex.id === exchangerId
+                  ? {
+                      ...ex,
+                      diagram_x: diagramXHot === null && diagramXCold === null ? null : ex.diagram_x,
+                      diagram_x_hot: diagramXHot,
+                      diagram_x_cold: diagramXCold,
+                    }
+                  : ex
+              ),
+            }));
+          }}
+          onRemoveStream={(streamId) => {
+            handleUpdateDocument((d) => ({
+              ...d,
+              project: {
+                ...d.project,
+                streams: d.project.streams.filter((s) => s.id !== streamId),
+              },
+              splits: d.splits.filter((sp) => sp.stream_id !== streamId),
+              exchangers: d.exchangers.filter(
+                (ex) =>
+                  !(
+                    ("ProcessStream" in ex.hot && ex.hot.ProcessStream.stream_id === streamId) ||
+                    ("ProcessStream" in ex.cold && ex.cold.ProcessStream.stream_id === streamId)
+                  )
+              ),
+            }));
+            setSelected({ kind: "none" });
+          }}
+          onRemoveUtility={(utilityId) => {
+            handleUpdateDocument((d) => ({
+              ...d,
+              utilities: d.utilities.filter((u) => u.id !== utilityId),
+              exchangers: d.exchangers.filter(
+                (ex) =>
+                  !(
+                    ("Utility" in ex.hot && ex.hot.Utility.utility_id === utilityId) ||
+                    ("Utility" in ex.cold && ex.cold.Utility.utility_id === utilityId)
+                  )
+              ),
+            }));
+            setSelected({ kind: "none" });
+          }}
+          onApplyShift={handleApplyShift}
+        />
+      );
     }
+
+    return (
+      <Suspense
+        fallback={
+          <div className="h-full flex items-center justify-center text-[12px]" style={{ color: "var(--text-muted)" }}>
+            Загрузка графика…
+          </div>
+        }
+      >
+        {tab === "composite" && (
+          <CompositeCurvesView
+            analysis={analysis}
+            onUpdateDocument={handleUpdateDocument}
+            highlightedStreamId={hoveredStreamId}
+          />
+        )}
+        {tab === "gcc" && (
+          <GccView
+            analysis={analysis}
+            onUpdateDocument={handleUpdateDocument}
+            highlightedStreamId={hoveredStreamId}
+          />
+        )}
+        {tab === "cascade" && <CascadeView analysis={analysis} onUpdateDocument={handleUpdateDocument} />}
+        {tab === "dfp" && <DfpView analysis={analysis} onUpdateDocument={handleUpdateDocument} />}
+        {tab === "supertarget" && <SuperTargetView analysis={analysis} onUpdateDocument={handleUpdateDocument} />}
+        {tab === "exergy" && <ExergyView analysis={analysis} onUpdateDocument={handleUpdateDocument} />}
+        {tab === "retrofit" && <RetrofitView analysis={analysis} onUpdateDocument={handleUpdateDocument} />}
+        {tab === "sensitivity" && <SensitivityView analysis={analysis} onUpdateDocument={handleUpdateDocument} />}
+      </Suspense>
+    );
   };
 
   const renderMenuButton = (id: MenuId, label: string, items: React.ReactNode) => (
@@ -1297,6 +1473,33 @@ export function App() {
               <MenuItem label="Сохранить проект" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
               <MenuItem label="Сохранить проект как…" shortcut="Ctrl+Shift+S" disabled={!analysis} onClick={() => void handleSaveProjectAs()} />
               <MenuItem label="Экспорт в HINT 2.2 (*.int)…" shortcut="Ctrl+Shift+E" disabled={!analysis} onClick={() => void handleExportInt()} />
+              {recentFiles.length > 0 && (
+                <>
+                  <MenuDivider />
+                  <div className="px-3 py-0.5 text-[10px] font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+                    Недавние файлы
+                  </div>
+                  {recentFiles.slice(0, 6).map((rf) => (
+                    <MenuItem
+                      key={rf.path}
+                      label={rf.name.length > 28 ? `${rf.name.slice(0, 27)}…` : rf.name}
+                      shortcut={rf.openedAt}
+                      onClick={() => void handleOpenPath(rf.path)}
+                    />
+                  ))}
+                  <MenuItem
+                    label="Очистить список недавних"
+                    onClick={() => {
+                      setRecentFiles([]);
+                      try {
+                        localStorage.removeItem(RECENT_FILES_KEY);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                  />
+                </>
+              )}
               <MenuDivider />
               <MenuItem label="Инженерный отчёт (HTML / MD)…" disabled={!analysis} onClick={() => setModal({ kind: "report" })} />
               <MenuItem label="Печать текущей схемы / графика…" shortcut="Ctrl+P" disabled={!analysis} onClick={() => window.print()} />
@@ -1455,7 +1658,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v0.4.1 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.5.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1874,80 +2077,97 @@ export function App() {
                   }}
                   onApplyShift={handleApplyShift}
                   onAskAi={askAi}
+                  baseline={baseline}
+                  onPinBaseline={handlePinBaseline}
+                  onClearBaseline={() => setBaseline(null)}
                 />
               </div>
             </>
           )}
         </div>
 
-        {/* RIGHT DOCK: Context Property Inspector + Hitori AI Assistant */}
+        {/* RIGHT DOCK: Resizable Property Inspector + Hitori AI Assistant */}
         {showRightDock && analysis && (
-          <div
-            className={`no-print shrink-0 h-full overflow-hidden flex flex-col border-l transition-all ${
-              rightDockTab === "ai" ? "w-[385px]" : "w-[310px]"
-            }`}
-            style={{ borderColor: "var(--border)", background: "var(--bg-panel)" }}
-          >
-            {/* Right Dock Mode Tabs: Inspector vs Hitori AI */}
+          <>
             <div
-              className="flex items-center border-b shrink-0 text-[11px]"
-              style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+              onMouseDown={onStartRightDrag}
+              className="no-print w-[4px] shrink-0 cursor-col-resize hover:bg-[var(--accent)] transition-colors"
+              style={{ background: "var(--border)" }}
+              title="Потяните, чтобы изменить ширину правой панели"
+            />
+            <div
+              style={{ width: `${rightWidth}px`, background: "var(--bg-panel)" }}
+              className="no-print shrink-0 h-full overflow-hidden flex flex-col"
             >
-              <button
-                type="button"
-                className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
-                style={{
-                  borderColor: rightDockTab === "inspector" ? "var(--accent)" : "transparent",
-                  color: rightDockTab === "inspector" ? "var(--text-main)" : "var(--text-secondary)",
-                  background: rightDockTab === "inspector" ? "var(--bg-panel)" : "transparent",
-                }}
-                onClick={() => setRightDockTab("inspector")}
+              {/* Right Dock Mode Tabs: Inspector vs Hitori AI */}
+              <div
+                className="flex items-center border-b shrink-0 text-[11px]"
+                style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
               >
-                <SlidersHorizontal size={12} /> Инспектор
-              </button>
-              <button
-                type="button"
-                className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
-                style={{
-                  borderColor: rightDockTab === "ai" ? "var(--accent)" : "transparent",
-                  color: rightDockTab === "ai" ? "var(--accent)" : "var(--text-secondary)",
-                  background: rightDockTab === "ai" ? "var(--bg-panel)" : "transparent",
-                }}
-                onClick={() => setRightDockTab("ai")}
-                title="Открыть ИИ-ассистент (Ctrl+I)"
-              >
-                <Sparkles size={12} /> ИИ-ассистент
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
+                  style={{
+                    borderColor: rightDockTab === "inspector" ? "var(--accent)" : "transparent",
+                    color: rightDockTab === "inspector" ? "var(--text-main)" : "var(--text-secondary)",
+                    background: rightDockTab === "inspector" ? "var(--bg-panel)" : "transparent",
+                  }}
+                  onClick={() => setRightDockTab("inspector")}
+                >
+                  <SlidersHorizontal size={12} /> Инспектор
+                </button>
+                <button
+                  type="button"
+                  className="flex-1 py-1.5 px-2 font-semibold flex items-center justify-center gap-1 border-b-2 transition-colors"
+                  style={{
+                    borderColor: rightDockTab === "ai" ? "var(--accent)" : "transparent",
+                    color: rightDockTab === "ai" ? "var(--accent)" : "var(--text-secondary)",
+                    background: rightDockTab === "ai" ? "var(--bg-panel)" : "transparent",
+                  }}
+                  onClick={() => setRightDockTab("ai")}
+                  title="Открыть ИИ-ассистент (Ctrl+I)"
+                >
+                  <Sparkles size={12} /> ИИ-ассистент
+                </button>
+              </div>
 
-            <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "inspector" ? "" : "hidden"}`}>
-              <InspectorPanel
-                analysis={analysis}
-                selected={selected}
-                onUpdateDocument={handleUpdateDocument}
-                onUpdateExchanger={handleUpdateExchanger}
-                onRemoveExchanger={handleRemoveExchanger}
-                onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
-                onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
-                onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
-                onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
-                onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
-                onOpenStreamEditor={(streamId, initialIsHot) =>
-                  setModal({ kind: "streamEditor", streamId, initialIsHot })
-                }
-                onAskAi={askAi}
-              />
-            </div>
+              <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "inspector" ? "" : "hidden"}`}>
+                <InspectorPanel
+                  analysis={analysis}
+                  selected={selected}
+                  onUpdateDocument={handleUpdateDocument}
+                  onUpdateExchanger={handleUpdateExchanger}
+                  onRemoveExchanger={handleRemoveExchanger}
+                  onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
+                  onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
+                  onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
+                  onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
+                  onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
+                  onOpenStreamEditor={(streamId, initialIsHot) =>
+                    setModal({ kind: "streamEditor", streamId, initialIsHot })
+                  }
+                  onAskAi={askAi}
+                />
+              </div>
 
-            <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "ai" ? "" : "hidden"}`}>
-              <AiAssistantPanel
-                document={analysis.document}
-                pendingPrompt={pendingAiPrompt}
-                onConsumePendingPrompt={() => setPendingAiPrompt(null)}
-                onApplyDocument={handleApplyAiDocument}
-              />
+              <div className={`flex-1 min-h-0 overflow-hidden ${rightDockTab === "ai" ? "" : "hidden"}`}>
+                <Suspense
+                  fallback={
+                    <div className="h-full flex items-center justify-center text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                      Загрузка Hitori AI…
+                    </div>
+                  }
+                >
+                  <AiAssistantPanel
+                    document={analysis.document}
+                    pendingPrompt={pendingAiPrompt}
+                    onConsumePendingPrompt={() => setPendingAiPrompt(null)}
+                    onApplyDocument={handleApplyAiDocument}
+                  />
+                </Suspense>
+              </div>
             </div>
-          </div>
+          </>
         )}
       </div>
 
@@ -1999,6 +2219,22 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
+          {baseline && henEval && (
+            <span
+              className="px-1.5 py-0.5 rounded-xs font-semibold"
+              style={{
+                background: "var(--bg-panel)",
+                color:
+                  henEval.total_annual_cost <= baseline.totalAnnualCost + 0.5
+                    ? "var(--recovery)"
+                    : "var(--danger)",
+              }}
+              title="Разница полных годовых затрат TAC относительно зафиксированной базы"
+            >
+              📌 ΔTAC: {henEval.total_annual_cost - baseline.totalAnnualCost >= 0 ? "+" : ""}
+              {(henEval.total_annual_cost - baseline.totalAnnualCost).toFixed(0)} $/г
+            </span>
+          )}
           {rpa && (
             <span
               className="font-semibold"
@@ -2027,109 +2263,111 @@ export function App() {
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.4.1</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.5.0</span>
         </div>
       </div>
 
-      {/* ===================== 5. ENGINEERING MODALS ===================== */}
-      {analysis && modal.kind === "htc" && (
-        <HtcWizardModal
-          analysis={analysis}
-          streamId={modal.streamId}
-          onClose={() => setModal({ kind: "none" })}
-          onApply={handleApplyHtc}
-        />
-      )}
-      {analysis && modal.kind === "thermal" && (
-        <ThermalVerifyModal
-          analysis={analysis}
-          exchangerId={modal.exchangerId}
-          onClose={() => setModal({ kind: "none" })}
-        />
-      )}
-      {analysis && modal.kind === "exchangerSpec" && (
-        <ExchangerSpecModal
-          analysis={analysis}
-          exchangerId={modal.exchangerId}
-          initialHot={modal.hot}
-          initialCold={modal.cold}
-          onClose={() => setModal({ kind: "none" })}
-          onSubmit={handlePlaceParametricExchanger}
-        />
-      )}
-      {analysis && modal.kind === "split" && (
-        <SplitStreamModal
-          analysis={analysis}
-          streamId={modal.streamId}
-          initialTFrom={modal.initialTFrom}
-          onClose={() => setModal({ kind: "none" })}
-          onApplySplit={handleApplyRangedSplit}
-          onAutoCalcTemps={handleAutoCalcSplitTemps}
-        />
-      )}
-      {analysis && modal.kind === "cost" && (
-        <CostAndLangModal
-          targetStreamId={modal.targetStreamId}
-          onClose={() => setModal({ kind: "none" })}
-          onApplyCost={handleApplyCost}
-          onApplyLang={handleApplyLang}
-        />
-      )}
-      {analysis && modal.kind === "feasibility" && (
-        <FeasibilityModal
-          analysis={analysis}
-          onClose={() => setModal({ kind: "none" })}
-          onPlaceExchanger={handlePlaceExchanger}
-          onOpenSplitModal={(streamId, initialTFrom) =>
-            setModal({ kind: "split", streamId, initialTFrom })
-          }
-        />
-      )}
-      {analysis && modal.kind === "areas" && (
-        <IntegrityAreasModal
-          analysis={analysis}
-          onClose={() => setModal({ kind: "none" })}
-          onUpdateDocument={handleUpdateDocument}
-        />
-      )}
-      {analysis && modal.kind === "report" && (
-        <ReportModal analysis={analysis} onClose={() => setModal({ kind: "none" })} />
-      )}
-      {modal.kind === "gridFormat" && (
-        <GridFormatModal
-          format={gridFormat}
-          onChange={setGridFormat}
-          onClose={() => setModal({ kind: "none" })}
-        />
-      )}
-      {analysis && modal.kind === "morePlots" && (
-        <MorePlotsModal analysis={analysis} onClose={() => setModal({ kind: "none" })} />
-      )}
-      {modal.kind === "newProject" && (
-        <NewProjectModal
-          onClose={() => setModal({ kind: "none" })}
-          onCreate={handleCreateEmptyProject}
-        />
-      )}
-      {analysis && modal.kind === "streamEditor" && (
-        <StreamEditorModal
-          analysis={analysis}
-          streamId={modal.streamId}
-          initialIsHot={modal.initialIsHot}
-          onClose={() => setModal({ kind: "none" })}
-          onSaveStream={handleSaveStreamFromModal}
-          onDeleteStream={(streamId) =>
-            handleUpdateDocument((d) => ({
-              ...d,
-              project: {
-                ...d.project,
-                streams: d.project.streams.filter((s) => s.id !== streamId),
-              },
-              splits: d.splits.filter((sp) => sp.stream_id !== streamId),
-            }))
-          }
-        />
-      )}
+      {/* ===================== 5. ENGINEERING MODALS (LAZY-LOADED) ===================== */}
+      <Suspense fallback={null}>
+        {analysis && modal.kind === "htc" && (
+          <HtcWizardModal
+            analysis={analysis}
+            streamId={modal.streamId}
+            onClose={() => setModal({ kind: "none" })}
+            onApply={handleApplyHtc}
+          />
+        )}
+        {analysis && modal.kind === "thermal" && (
+          <ThermalVerifyModal
+            analysis={analysis}
+            exchangerId={modal.exchangerId}
+            onClose={() => setModal({ kind: "none" })}
+          />
+        )}
+        {analysis && modal.kind === "exchangerSpec" && (
+          <ExchangerSpecModal
+            analysis={analysis}
+            exchangerId={modal.exchangerId}
+            initialHot={modal.hot}
+            initialCold={modal.cold}
+            onClose={() => setModal({ kind: "none" })}
+            onSubmit={handlePlaceParametricExchanger}
+          />
+        )}
+        {analysis && modal.kind === "split" && (
+          <SplitStreamModal
+            analysis={analysis}
+            streamId={modal.streamId}
+            initialTFrom={modal.initialTFrom}
+            onClose={() => setModal({ kind: "none" })}
+            onApplySplit={handleApplyRangedSplit}
+            onAutoCalcTemps={handleAutoCalcSplitTemps}
+          />
+        )}
+        {analysis && modal.kind === "cost" && (
+          <CostAndLangModal
+            targetStreamId={modal.targetStreamId}
+            onClose={() => setModal({ kind: "none" })}
+            onApplyCost={handleApplyCost}
+            onApplyLang={handleApplyLang}
+          />
+        )}
+        {analysis && modal.kind === "feasibility" && (
+          <FeasibilityModal
+            analysis={analysis}
+            onClose={() => setModal({ kind: "none" })}
+            onPlaceExchanger={handlePlaceExchanger}
+            onOpenSplitModal={(streamId, initialTFrom) =>
+              setModal({ kind: "split", streamId, initialTFrom })
+            }
+          />
+        )}
+        {analysis && modal.kind === "areas" && (
+          <IntegrityAreasModal
+            analysis={analysis}
+            onClose={() => setModal({ kind: "none" })}
+            onUpdateDocument={handleUpdateDocument}
+          />
+        )}
+        {analysis && modal.kind === "report" && (
+          <ReportModal analysis={analysis} onClose={() => setModal({ kind: "none" })} />
+        )}
+        {modal.kind === "gridFormat" && (
+          <GridFormatModal
+            format={gridFormat}
+            onChange={setGridFormat}
+            onClose={() => setModal({ kind: "none" })}
+          />
+        )}
+        {analysis && modal.kind === "morePlots" && (
+          <MorePlotsModal analysis={analysis} onClose={() => setModal({ kind: "none" })} />
+        )}
+        {modal.kind === "newProject" && (
+          <NewProjectModal
+            onClose={() => setModal({ kind: "none" })}
+            onCreate={handleCreateEmptyProject}
+          />
+        )}
+        {analysis && modal.kind === "streamEditor" && (
+          <StreamEditorModal
+            analysis={analysis}
+            streamId={modal.streamId}
+            initialIsHot={modal.initialIsHot}
+            onClose={() => setModal({ kind: "none" })}
+            onSaveStream={handleSaveStreamFromModal}
+            onDeleteStream={(streamId) =>
+              handleUpdateDocument((d) => ({
+                ...d,
+                project: {
+                  ...d.project,
+                  streams: d.project.streams.filter((s) => s.id !== streamId),
+                },
+                splits: d.splits.filter((sp) => sp.stream_id !== streamId),
+              }))
+            }
+          />
+        )}
+      </Suspense>
 
       {modal.kind === "about" && (
         <div
@@ -2147,7 +2385,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.4.1 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.5.0 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -2155,7 +2393,7 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori v0.4.1</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b>Hitori v0.5.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN) со встроенным <b>ИИ-ассистентом Hitori AI</b>, полным паритетом с{" "}
                 <b>HINT 2.2</b> и вычислительным ядром Rust (<code>hint-core</code> + <code>hint-ai</code>).
               </p>

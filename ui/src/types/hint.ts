@@ -1116,3 +1116,25 @@ export interface AiConnectionCheck {
   message: string;
   available_models: string[];
 }
+
+export interface GridFormatSettings {
+  fontSize: number;
+  rowStep: number;
+  branchGap: number;
+  showInlineTemps: boolean;
+  showDutyBadges: boolean;
+  showPinchBand: boolean;
+  showStreamCp: boolean;
+  showRemainingDuty: boolean;
+}
+
+export const DEFAULT_GRID_FORMAT: GridFormatSettings = {
+  fontSize: 10,
+  rowStep: 54,
+  branchGap: 22,
+  showInlineTemps: true,
+  showDutyBadges: true,
+  showPinchBand: true,
+  showStreamCp: true,
+  showRemainingDuty: true,
+};
