@@ -32,11 +32,13 @@ import {
   analyzeWorkspace,
   applyLoopPathShift,
   autoCalculateSplitTemps,
+  exportIntFile,
   isTauriRuntime,
   listSampleIntFiles,
   newDemoWorkspace,
   openIntFile,
   openJsonFile,
+  pickExportIntFile,
   pickOpenProjectFile,
   pickSaveProjectFile,
   placeExchanger,
@@ -390,6 +392,17 @@ export function App() {
       setDirty(false);
     } catch (err) {
       setErrorMsg(`Ошибка сохранения: ${String(err)}`);
+    }
+  }, [analysis]);
+
+  const handleExportInt = useCallback(async () => {
+    if (!analysis) return;
+    try {
+      const path = await pickExportIntFile(analysis.document.title || "project");
+      if (!path) return;
+      await exportIntFile(path, analysis.document);
+    } catch (err) {
+      setErrorMsg(`Ошибка экспорта в .int: ${String(err)}`);
     }
   }, [analysis]);
 
@@ -857,6 +870,7 @@ export function App() {
               <MenuItem label="Новый демо-проект (4 потока)" onClick={() => void handleNewDemo()} />
               <MenuItem label="Открыть (.int / .hitori.json / .hint.json)…" shortcut="Ctrl+O" onClick={() => void handleOpenFile()} />
               <MenuItem label="Сохранить проект (.hitori.json)…" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
+              <MenuItem label="Экспорт в HINT 2.2 (*.int)…" disabled={!analysis} onClick={() => void handleExportInt()} />
               <MenuDivider />
               <MenuItem label="Инженерный отчёт (HTML / MD)…" disabled={!analysis} onClick={() => setModal({ kind: "report" })} />
             </>

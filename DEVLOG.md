@@ -232,11 +232,25 @@
    * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
    * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
 
+### Фаза D2 — Этап 4 (`feat/parser-int-v22-full`): полное чтение и бинарный экспорт всех 8 секций `.int` v22
+1. **Кодировщик `Windows-1251` (`crates/hint-core/src/cp1251.rs`):**
+   * Добавлена функция `encode_cp1251(&str) -> Vec<u8>` с обратной таблицей маппинга для кириллицы (русский, украинский, белорусский), инженерных символов (`°`, `±`, `µ`, `×`, `–`, `—`) и заменой неподдерживаемых символов на `?` + unit-тест round-trip.
+2. **Полный парсер и бинарный сериализатор `.int` v22 (`crates/hint-core/src/legacy_int.rs`):**
+   * Переписан парсер в точном соответствии со структурой `CIntEnDoc::Serialize` из Ghidra (`docs/INT_FORMAT.md`): исправлен свап полей заголовка `0x8C = payback_years` и `0xA0 = interest_rate (%)`, реализовано полное чтение всех 8 секций (`Header 212 B`, `CCorriente` с переменным `n_hx × i32` + v22 `cost_spec`, `CCambiador` 328 B со всеми параметрическими флагами, `CCorrienteBifurcada` с 4-сегментным DAG `CNodo/CArista`, `LOGFONT 34 B`, `CServicios`, `CAreaIntegridad`, `CEscenario`).
+   * Реализован бинарный экспортёр `write_int_v22` / `save_int_file` и загрузчик полного рабочего пространства `parse_int_workspace` / `load_int_workspace` (с сохранением обратной совместимости `parse_int_bytes` / `load_int_file`).
+   * Подтверждён и задокументирован 445-байтный хвост `Выпарка БыкаBackup_of_IntEn1.int.int` (хвост старого резервного сохранения с записью `CCambiador`, где `Cost = 4600 + 920·0.928827^0.7 = 5473.6597`, совпадает с точностью `< 1e-3`).
+3. **Tauri IPC и UI (`src-tauri/src/lib.rs`, `tauriBridge.ts`, `App.tsx`):**
+   * `open_int_file` переведён на `load_int_workspace` (импортирует потоки, утилиты, сплиты, параметрические ТО и зоны целостности целиком); добавлена IPC-команда `export_int_file` и пункт меню **`Файл → Экспорт в HINT 2.2 (*.int)…`**.
+4. **Верификация Этапа 4:**
+   * `cargo test --offline --workspace`: **36/36 тестов PASS** (+3 новых теста: `round_trips_cyrillic_and_engineering_symbols`, `round_trips_full_8_section_int_v22_with_cyrillic_splits_exchangers_utilities_and_zones`, `int_v22_full_workspace_loader_and_round_trip_on_all_samples` на всех 9 реальных `.int`-файлах).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
 ### Следующие шаги (оставшиеся этапы плана `v0.3.0`)
 * [x] **Этап 1 (`feat/core-exact-costs-and-formulas`):** точные таблицы стоимости HINT 2.2 (22/33/6), аннуитет `StandardCrf`/`HintLegacy`, формулы `H(T)/T(H)`.
 * [x] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
 * [x] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
-* [ ] **Этап 4 (`feat/parser-int-v22-full`):** полное чтение и запись всех 8 секций `.int` v22 + Golden/round-trip тесты.
+* [x] **Этап 4 (`feat/parser-int-v22-full`):** полное чтение и запись всех 8 секций `.int` v22 + Golden/round-trip тесты.
 * [ ] **Этап 5 (`feat/core-ua-simulation-and-sensitivity`):** поверочная симуляция при фиксированном $UA$ (`FUN_004265d0`) + сетевой анализ чувствительности.
 * [ ] **Этап 6 (`feat/ui-hint-ux-polish` → `v0.3.0`):** `Shift+Click` петли/пути, контекстные меню, `Format`, `More Plots`, `Autosave`, печать, сборка `Hitori.exe` и релиз `v0.3.0`.
 * [ ] *(Отложено)* Фаза E: `crates/hint-ai` — ИИ-ассистент через tool-calling к `hint-core`.

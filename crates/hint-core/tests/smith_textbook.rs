@@ -183,12 +183,13 @@ fn decodes_true_212_byte_int_economics_and_runs_exergy_retrofit_sensitivity_dist
         return;
     }
     let project = load_int_file(&path).unwrap();
-    // Exact economics decoded from true 212-byte header of 1.int:
+    // Exact economics decoded from true 212-byte header of 1.int (verified via Ghidra FUN_0044da30):
+    // 0x8C (+0x5b8) = payback_years (2.4), 0x98 (+0x5c8) = lang_factor (1.0), 0xA0 (+0x5c0) = interest_rate% (4.5%)
     assert!((project.economics.op_cost_hot - 300.0).abs() < 1e-6);
     assert!((project.economics.op_cost_cold - 30.0).abs() < 1e-6);
-    assert!((project.economics.interest_rate - 0.024).abs() < 1e-6);
+    assert!((project.economics.payback_years - 2.4).abs() < 1e-6);
     assert!((project.economics.lang_factor - 1.0).abs() < 1e-6);
-    assert!((project.economics.payback_years - 4.5).abs() < 1e-6);
+    assert!((project.economics.interest_rate - 0.045).abs() < 1e-6);
     assert!((project.streams[0].physical_props.thermal_conductivity - 0.6).abs() < 1e-6);
 
     let doc = WorkspaceDocument::from_project("1.int", project);

@@ -44,6 +44,10 @@ export async function openIntFile(path: string): Promise<WorkspaceAnalysis> {
   return invoke("open_int_file", { path });
 }
 
+export async function exportIntFile(path: string, document: WorkspaceDocument): Promise<void> {
+  return invoke("export_int_file", { path, document });
+}
+
 export async function openJsonFile(path: string): Promise<WorkspaceAnalysis> {
   return invoke("open_json_file", { path });
 }
@@ -282,6 +286,15 @@ export async function pickSaveProjectFile(defaultName: string): Promise<string |
       ? defaultName
       : `${defaultName.replace(/\.int$/i, "")}.hitori.json`,
     filters: [{ name: "Hitori JSON (*.hitori.json)", extensions: ["json"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickExportIntFile(defaultName: string): Promise<string | null> {
+  const base = defaultName.replace(/\.(hitori\.json|hint\.json|json|int)$/i, "");
+  const selected = await save({
+    defaultPath: `${base}.int`,
+    filters: [{ name: "HINT 2.2 Project (*.int)", extensions: ["int"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
