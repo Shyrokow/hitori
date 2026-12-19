@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart2, RotateCcw, Sliders, X } from "lucide-react";
 import { sweepDtMin } from "../../api/tauriBridge";
 import {
@@ -28,27 +28,32 @@ export const GridFormatModal: React.FC<GridFormatModalProps> = ({
 }) => {
   const patch = (partial: Partial<GridFormatSettings>) =>
     onChange({ ...format, ...partial });
+  const backdropDownRef = useRef(false);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 no-print"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4 no-print"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropDownRef.current) onClose();
+        backdropDownRef.current = false;
       }}
     >
       <div
-        className="w-full max-w-md border rounded-sm shadow-2xl overflow-hidden"
+        className="w-full max-w-md border rounded-xl shadow-2xl overflow-hidden"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
       >
         <div
-          className="px-3 py-2 border-b flex items-center justify-between"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+          className="studio-header px-4 py-2.5 border-b flex items-center justify-between"
+          style={{ borderColor: "var(--border)" }}
         >
           <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-            <Sliders size={13} /> Формат сеточной диаграммы (Grid Format)
+            <Sliders size={13} style={{ color: "var(--accent)" }} /> Формат сеточной диаграммы (Grid Format)
           </span>
-          <button className="cad-btn" onClick={onClose}>
-            <X size={13} />
+          <button type="button" className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={onClose}>
+            <X size={14} />
           </button>
         </div>
 
@@ -356,26 +361,32 @@ export const MorePlotsModal: React.FC<MorePlotsModalProps> = ({ analysis, onClos
   const xLabel = dataset.cols.find((c) => c.key === activeX)?.label ?? activeX;
   const yLabel = dataset.cols.find((c) => c.key === activeY1)?.label ?? activeY1;
 
+  const morePlotsBackdropDownRef = useRef(false);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 no-print"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4 no-print"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        morePlotsBackdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && morePlotsBackdropDownRef.current) onClose();
+        morePlotsBackdropDownRef.current = false;
       }}
     >
       <div
-        className="w-full max-w-4xl border rounded-sm shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-4xl border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
       >
         <div
-          className="px-3 py-2 border-b flex items-center justify-between"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+          className="studio-header px-4 py-2.5 border-b flex items-center justify-between"
+          style={{ borderColor: "var(--border)" }}
         >
           <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-            <BarChart2 size={13} /> More Plots — Конструктор пользовательских графиков X / Y
+            <BarChart2 size={13} style={{ color: "var(--accent)" }} /> More Plots — Конструктор пользовательских графиков X / Y
           </span>
-          <button className="cad-btn" onClick={onClose}>
-            <X size={13} />
+          <button type="button" className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={onClose}>
+            <X size={14} />
           </button>
         </div>
 

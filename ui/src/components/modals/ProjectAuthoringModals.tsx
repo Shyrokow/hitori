@@ -40,6 +40,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ onClose, onCre
   const [lifetime, setLifetime] = useState("5");
   const [annMode, setAnnMode] = useState<AnnualizationMode>("StandardCrf");
   const [busy, setBusy] = useState(false);
+  const backdropDownRef = useRef(false);
 
   const uT = scale === "Kelvin" ? "K" : "°C";
 
@@ -89,24 +90,28 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ onClose, onCre
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropDownRef.current) onClose();
+        backdropDownRef.current = false;
       }}
     >
       <div
-        className="w-full max-w-xl border rounded-sm shadow-2xl overflow-hidden"
+        className="w-full max-w-xl border rounded-xl shadow-2xl overflow-hidden"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
       >
         <div
-          className="px-3.5 py-2 border-b flex items-center justify-between"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+          className="studio-header px-4 py-2.5 border-b flex items-center justify-between"
+          style={{ borderColor: "var(--border)" }}
         >
           <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
             <FilePlus2 size={14} style={{ color: "var(--accent)" }} /> Новый проект пинч-анализа
           </span>
-          <button className="cad-btn" onClick={onClose}>
-            <X size={13} />
+          <button type="button" className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={onClose}>
+            <X size={14} />
           </button>
         </div>
 
@@ -513,20 +518,26 @@ export const StreamEditorModal: React.FC<StreamEditorModalProps> = ({
     }
   };
 
+  const streamBackdropDownRef = useRef(false);
+
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        streamBackdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && streamBackdropDownRef.current) onClose();
+        streamBackdropDownRef.current = false;
       }}
     >
       <div
-        className="w-full max-w-2xl border rounded-sm shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-2xl border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
       >
         <div
-          className="px-3.5 py-2 border-b flex items-center justify-between"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+          className="studio-header px-4 py-2.5 border-b flex items-center justify-between"
+          style={{ borderColor: "var(--border)" }}
         >
           <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
             <Plus size={14} style={{ color: "var(--accent)" }} />
@@ -535,15 +546,15 @@ export const StreamEditorModal: React.FC<StreamEditorModalProps> = ({
               : `Добавить технологический поток (№ ${nextStreamId})`}
             {addedCount > 0 && !existing && (
               <span
-                className="ml-2 px-1.5 py-0.5 rounded-xs text-[10px] font-semibold"
+                className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-semibold"
                 style={{ background: "var(--recovery-soft)", color: "var(--recovery)" }}
               >
                 Добавлено: {addedCount}
               </span>
             )}
           </span>
-          <button className="cad-btn" onClick={onClose}>
-            <X size={13} />
+          <button type="button" className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={onClose}>
+            <X size={14} />
           </button>
         </div>
 

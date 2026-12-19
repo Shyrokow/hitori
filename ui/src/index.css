@@ -3,20 +3,43 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --bg-chrome: #f1f5f9;
-  --bg-panel: #f8fafc;
-  --bg-header: #e2e8f0;
+  --bg-chrome: #f4f6fb;
+  --bg-panel: #f8fafd;
+  --bg-header: #eef2f8;
   --bg-paper: #ffffff;
-  --bg-hover: #e2e8f0;
-  --bg-selected: #dbeafe;
+  --bg-hover: #edf1f7;
+  --bg-selected: #e0ecff;
   --bg-input: #ffffff;
-  --border: #cbd5e1;
-  --border-subtle: #e2e8f0;
+  --border: #d5dde8;
+  --border-subtle: #e6ecf4;
   --text-main: #0f172a;
   --text-secondary: #334155;
   --text-muted: #64748b;
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --bg-header-grad: linear-gradient(90deg, #ffffff 0%, #f8faff 48%, #eef2ff 86%, #f0f9ff 100%);
+  --bg-ai-grad: linear-gradient(135deg, #1d4ed8 0%, #4338ca 55%, #0284c7 100%);
+  --bg-ai-grad-hover: linear-gradient(135deg, #1e40af 0%, #3730a3 55%, #0369a1 100%);
+  --bg-ai-subtle: linear-gradient(
+    135deg,
+    rgba(29, 78, 216, 0.06) 0%,
+    rgba(67, 56, 202, 0.08) 55%,
+    rgba(2, 132, 199, 0.06) 100%
+  );
+  --bg-hero-glow: radial-gradient(
+    65% 55% at 50% 0%,
+    rgba(79, 70, 229, 0.09) 0%,
+    rgba(14, 165, 233, 0.05) 45%,
+    transparent 100%
+  );
+  --bg-float: rgba(255, 255, 255, 0.93);
+  --bg-segmented: rgba(226, 232, 240, 0.62);
+  --dot-grid: #e2e8f0;
+  --shadow-float: 0 4px 16px -4px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-popover: 0 14px 34px -8px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06);
+
+  /* Strict thermodynamic semantic colors (DESIGN.md — never repurpose) */
   --hot: #dc2626;
   --hot-soft: #fef2f2;
   --cold: #2563eb;
@@ -34,20 +57,43 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-chrome: #0f172a;
-  --bg-panel: #131c2e;
-  --bg-header: #1e293b;
-  --bg-paper: #0b1120;
-  --bg-hover: #1e293b;
-  --bg-selected: rgba(37, 99, 235, 0.25);
-  --bg-input: #0f172a;
-  --border: #334155;
-  --border-subtle: #1e293b;
+  --bg-chrome: #0b1120;
+  --bg-panel: #10182b;
+  --bg-header: #162036;
+  --bg-paper: #0c1322;
+  --bg-hover: #1c2842;
+  --bg-selected: rgba(59, 130, 246, 0.22);
+  --bg-input: #0b1120;
+  --border: #28354e;
+  --border-subtle: #1b263d;
   --text-main: #f1f5f9;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
   --accent: #3b82f6;
   --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --bg-header-grad: linear-gradient(90deg, #0c1322 0%, #10182c 50%, #171e3a 86%, #0f1d32 100%);
+  --bg-ai-grad: linear-gradient(135deg, #2563eb 0%, #4f46e5 55%, #0284c7 100%);
+  --bg-ai-grad-hover: linear-gradient(135deg, #3b82f6 0%, #6366f1 55%, #0ea5e9 100%);
+  --bg-ai-subtle: linear-gradient(
+    135deg,
+    rgba(59, 130, 246, 0.16) 0%,
+    rgba(99, 102, 241, 0.17) 55%,
+    rgba(14, 165, 233, 0.12) 100%
+  );
+  --bg-hero-glow: radial-gradient(
+    65% 55% at 50% 0%,
+    rgba(99, 102, 241, 0.18) 0%,
+    rgba(14, 165, 233, 0.08) 48%,
+    transparent 100%
+  );
+  --bg-float: rgba(16, 24, 43, 0.92);
+  --bg-segmented: rgba(30, 41, 59, 0.72);
+  --dot-grid: #1c2740;
+  --shadow-float: 0 6px 20px -4px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 18px 40px -8px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.42);
+
+  /* Strict thermodynamic semantic colors */
   --hot: #f87171;
   --hot-soft: rgba(239, 68, 68, 0.14);
   --cold: #60a5fa;
@@ -79,7 +125,8 @@ body,
   color: var(--text-main);
   font-family: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   font-size: 12px;
-  line-height: 1.35;
+  line-height: 1.38;
+  -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
@@ -95,101 +142,219 @@ select,
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp compact CAD inputs */
-.cad-input {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  color: var(--text-main);
-  border-radius: 3px;
-  padding: 2px 6px;
-  font-size: 12px;
-  outline: none;
-}
-.cad-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+/* Studio surfaces, controls & tables inside @layer components so Tailwind v4 utilities (px-0, w-7, h-7) always win cleanly */
+@layer components {
+  .studio-header {
+    background: var(--bg-header-grad);
+  }
+
+  .canvas-paper-grid {
+    background-color: var(--bg-paper);
+    background-image: radial-gradient(var(--dot-grid) 0.8px, transparent 0.8px);
+    background-size: 20px 20px;
+  }
+
+  .floating-dock {
+    background: var(--bg-float);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
+    backdrop-filter: blur(10px);
+  }
+
+  .studio-popover {
+    background: var(--bg-paper);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-popover);
+  }
+
+  .ai-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 11px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background: var(--bg-ai-grad);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 1px 3px rgba(29, 78, 216, 0.28);
+    transition: filter 0.14s ease, transform 0.1s ease, box-shadow 0.14s ease;
+  }
+  .ai-pill-btn svg {
+    flex-shrink: 0;
+  }
+  .ai-pill-btn:hover:not(:disabled) {
+    background: var(--bg-ai-grad-hover);
+    box-shadow: 0 3px 10px -2px rgba(67, 56, 202, 0.42);
+  }
+  .ai-pill-btn:active:not(:disabled) {
+    transform: translateY(0.5px);
+  }
+  .ai-pill-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Crisp compact CAD inputs */
+  .cad-input {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 12px;
+    outline: none;
+    transition: border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+  }
+  .cad-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  .cad-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-paper);
+    color: var(--text-main);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+    white-space: nowrap;
+  }
+  .cad-btn svg,
+  .cad-btn-ghost svg {
+    flex-shrink: 0;
+  }
+  .cad-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .cad-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .cad-btn:focus-visible,
+  .cad-btn-ghost:focus-visible,
+  .ai-pill-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .cad-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+  .cad-btn-ghost:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-main);
+  }
+  .cad-btn-ghost:disabled {
+    opacity: 0.44;
+    cursor: not-allowed;
+  }
+  .cad-btn-ghost-active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .cad-btn-primary {
+    background: var(--bg-ai-grad);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(29, 78, 216, 0.22);
+  }
+  .cad-btn-primary:hover:not(:disabled) {
+    background: var(--bg-ai-grad-hover);
+    border-color: transparent;
+    color: #ffffff;
+  }
+
+  .cad-btn-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* Compact high-density engineering tables */
+  .cad-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+  .cad-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-panel);
+    color: var(--text-muted);
+    font-weight: 600;
+    font-size: 10.5px;
+    text-align: left;
+    padding: 5px 9px;
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+  .cad-table th:last-child,
+  .cad-table td:last-child {
+    border-right: none;
+  }
+  .cad-table td {
+    padding: 4px 9px;
+    border-bottom: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+  .cad-table tbody tr {
+    transition: background-color 0.08s ease;
+  }
+  .cad-table tbody tr:hover {
+    background: var(--bg-hover);
+  }
+  .cad-table tbody tr.selected {
+    background: var(--bg-selected);
+  }
 }
 
-.cad-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--bg-paper);
-  color: var(--text-main);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.1s, border-color 0.1s;
-  white-space: nowrap;
+/* Hide scrollbars cleanly where compact horizontal strips scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-.cad-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-.cad-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.cad-btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
-}
-.cad-btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-}
-.cad-btn-active {
-  background: var(--bg-selected);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* Compact high-density engineering tables */
-.cad-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11.5px;
-}
-.cad-table th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--bg-header);
-  color: var(--text-secondary);
-  font-weight: 600;
-  text-align: left;
-  padding: 4px 7px;
-  border-bottom: 1px solid var(--border);
-  border-right: 1px solid var(--border-subtle);
-  white-space: nowrap;
-}
-.cad-table td {
-  padding: 3px 7px;
-  border-bottom: 1px solid var(--border-subtle);
-  border-right: 1px solid var(--border-subtle);
-  white-space: nowrap;
-}
-.cad-table tbody tr:hover {
-  background: var(--bg-hover);
-}
-.cad-table tbody tr.selected {
-  background: var(--bg-selected);
+.no-scrollbar {
+  scrollbar-width: none;
 }
 
 /* Slim CAD scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 3px;
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
@@ -208,6 +373,10 @@ select,
   }
   .no-print {
     display: none !important;
+  }
+  .canvas-paper-grid {
+    background-image: none !important;
+    background-color: #ffffff !important;
   }
   .print-canvas {
     position: static !important;

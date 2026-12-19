@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, Download, GitFork, Plus, Trash2, X } from "lucide-react";
 import {
   estimateCostCorrelation,
@@ -41,30 +41,37 @@ const ModalShell: React.FC<{
   widthClass?: string;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ title, widthClass = "max-w-3xl", onClose, children }) => (
-  <div
-    className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-    onMouseDown={(e) => {
-      if (e.target === e.currentTarget) onClose();
-    }}
-  >
+}> = ({ title, widthClass = "max-w-3xl", onClose, children }) => {
+  const backdropDownRef = useRef(false);
+  return (
     <div
-      className={`w-full ${widthClass} max-h-[88vh] flex flex-col border rounded-sm shadow-2xl overflow-hidden`}
-      style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
+      onMouseDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropDownRef.current) onClose();
+        backdropDownRef.current = false;
+      }}
     >
       <div
-        className="flex items-center justify-between px-3 py-2 border-b"
-        style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+        className={`w-full ${widthClass} max-h-[88vh] flex flex-col border rounded-xl shadow-2xl overflow-hidden`}
+        style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
       >
-        <span className="font-semibold text-[12.5px]">{title}</span>
-        <button className="cad-btn" onClick={onClose}>
-          <X size={13} />
-        </button>
+        <div
+          className="studio-header flex items-center justify-between px-4 py-2.5 border-b"
+          style={{ borderColor: "var(--border)" }}
+        >
+          <span className="font-semibold text-[12.5px]">{title}</span>
+          <button type="button" className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={onClose}>
+            <X size={14} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-auto p-4">{children}</div>
       </div>
-      <div className="flex-1 overflow-auto p-3">{children}</div>
     </div>
-  </div>
-);
+  );
+};
 
 /* ============================================================================
  * 1. HTC WIZARD MODAL (ALL 10 HINT CORRELATIONS + 20 PHYSICAL PROPERTIES)

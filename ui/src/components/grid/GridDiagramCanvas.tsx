@@ -638,105 +638,140 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   }, [activeSteps]);
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden" style={{ background: "var(--bg-paper)" }}>
-      {/* Grid Diagram CAD Sub-Toolbar */}
-      <div
-        className="no-print flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 border-b shrink-0"
-        style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
-      >
-        <div className="flex items-center gap-1">
+    <div className="relative flex flex-col h-full w-full overflow-hidden canvas-paper-grid">
+      {/* Floating Single-Row Studio Tool Pill (Canvas-First Studio pattern) */}
+      {doc.project.streams.length > 0 && (
+        <div
+          className="no-print floating-dock absolute top-2.5 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] overflow-x-auto no-scrollbar rounded-xl px-1.5 py-1 flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
           <button
-            className={`cad-btn ${toolMode === "select" ? "cad-btn-active" : ""}`}
+            type="button"
+            className={`cad-btn-ghost h-[26px] px-2.5 rounded-lg ${toolMode === "select" ? "cad-btn-ghost-active" : ""}`}
             onClick={() => {
               onToolModeChange("select");
               setConnectFirst(null);
             }}
             title="Режим выбора (Esc)"
           >
-            <MousePointer size={12} /> Выбор
+            <MousePointer size={12} /> <span>Выбор</span>
           </button>
           <button
-            className={`cad-btn ${toolMode === "connect" ? "cad-btn-active" : ""}`}
+            type="button"
+            className={`cad-btn-ghost h-[26px] px-2.5 rounded-lg ${toolMode === "connect" ? "cad-btn-ghost-active" : ""}`}
             onClick={() => {
               onToolModeChange("connect");
               setConnectFirst(null);
             }}
             title="Соединить горячий и холодный поток (или Ctrl+клик)"
           >
-            <Link2 size={12} /> +Теплообменник
+            <Link2 size={12} style={{ color: toolMode === "connect" ? "var(--accent)" : "var(--recovery)" }} />{" "}
+            <span>+ТО</span>
           </button>
           <button
-            className={`cad-btn ${toolMode === "split" ? "cad-btn-active" : ""}`}
+            type="button"
+            className={`cad-btn-ghost h-[26px] px-2.5 rounded-lg ${toolMode === "split" ? "cad-btn-ghost-active" : ""}`}
             onClick={() => {
               onToolModeChange("split");
               setConnectFirst(null);
             }}
             title="Кликните по потоку для расщепления на параллельные ветви"
           >
-            <GitFork size={12} /> Расщепить
+            <GitFork size={12} /> <span>Расщепить</span>
           </button>
 
-          <span className="mx-1 h-4 w-px" style={{ background: "var(--border)" }} />
+          <span className="h-4 w-px mx-0.5 shrink-0" style={{ background: "var(--border)" }} />
 
           <button
-            className={`cad-btn ${showUtilities ? "cad-btn-active" : ""}`}
+            type="button"
+            className={`cad-btn-ghost h-[26px] px-2 rounded-lg ${showUtilities ? "cad-btn-ghost-active" : ""}`}
             onClick={onToggleUtilities}
             title="Показать/скрыть шины утилит на сеточной диаграмме (Shift+M)"
           >
-            <Layers size={12} /> Утилиты
+            <Layers size={12} /> <span>Утилиты</span>
           </button>
           <button
-            className={`cad-btn ${tempScaled ? "cad-btn-active" : ""}`}
+            type="button"
+            className={`cad-btn-ghost h-[26px] px-2 rounded-lg ${tempScaled ? "cad-btn-ghost-active" : ""}`}
             onClick={() => setTempScaled((v) => !v)}
             title="Переключить масштаб оси X: Пинч-центрированный vs Температурный"
           >
-            {tempScaled ? "Масштаб: T" : "Масштаб: Пинч"}
+            <span>{tempScaled ? "Масштаб: T" : "Масштаб: Пинч"}</span>
           </button>
-        </div>
 
-        <div className="flex items-center gap-1">
-          {connectFirst && (
-            <span
-              className="px-2 py-0.5 rounded-xs text-[11px] font-semibold border"
-              style={{ background: "var(--pinch-soft)", borderColor: "var(--pinch)", color: "var(--pinch)" }}
+          <span className="h-4 w-px mx-0.5 shrink-0" style={{ background: "var(--border)" }} />
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              className="cad-btn-ghost w-[26px] h-[26px] justify-center px-0 rounded-lg"
+              onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))))}
+              title="Уменьшить масштаб (Ctrl+−)"
             >
-              Выбран: {connectFirst.label} → кликните{" "}
-              {connectFirst.role === "hot" ? "холодный поток / охл. утилиту" : "горячий поток / гор. утилиту"}
-            </span>
-          )}
-          <button className="cad-btn" onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))))}>
-            <ZoomOut size={12} />
-          </button>
-          <span className="num text-[11px] w-10 text-center">{Math.round(zoom * 100)}%</span>
-          <button className="cad-btn" onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))}>
-            <ZoomIn size={12} />
-          </button>
-          <button className="cad-btn" onClick={onOpenFormatModal} title="Формат диаграммы (шрифт, шаг потоков, подписи)">
-            <Sliders size={12} /> Формат
+              <ZoomOut size={12} />
+            </button>
+            <button
+              type="button"
+              className="cad-btn-ghost h-[26px] px-1.5 rounded-lg num text-[11px] min-w-[40px] justify-center"
+              onClick={() => setZoom(1)}
+              title="Сбросить масштаб к 100% (Ctrl+0)"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              className="cad-btn-ghost w-[26px] h-[26px] justify-center px-0 rounded-lg"
+              onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))}
+              title="Увеличить масштаб (Ctrl++)"
+            >
+              <ZoomIn size={12} />
+            </button>
+          </div>
+
+          <span className="h-4 w-px mx-0.5 shrink-0" style={{ background: "var(--border)" }} />
+
+          <button
+            type="button"
+            className="cad-btn-ghost h-[26px] px-2 rounded-lg"
+            onClick={onOpenFormatModal}
+            title="Формат диаграммы (шрифт, шаг потоков, подписи)"
+          >
+            <Sliders size={12} /> <span>Формат</span>
           </button>
           <button
-            className="cad-btn"
-            disabled={doc.project.streams.length === 0}
+            type="button"
+            className="cad-btn-ghost h-[26px] px-2 rounded-lg num text-[11px]"
             onClick={() => void handleExportSvg()}
             title="Экспорт в автономный векторный SVG (все цвета, линии и шрифты встроены)"
           >
-            <Download size={12} /> SVG
+            <Download size={11} /> <span>SVG</span>
           </button>
           <button
-            className="cad-btn"
-            disabled={doc.project.streams.length === 0}
+            type="button"
+            className="cad-btn-ghost h-[26px] px-2 rounded-lg num text-[11px]"
             onClick={() => void handleExportPng()}
             title="Экспорт в чёткий PNG высокого разрешения (3× для отчётов и Word)"
           >
-            <Image size={12} /> PNG
+            <Image size={11} /> <span>PNG</span>
           </button>
         </div>
-      </div>
+      )}
+
+      {/* Contextual Connect Hint Pill */}
+      {connectFirst && (
+        <div
+          className="no-print absolute top-[48px] left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full text-[11px] font-semibold border shadow-sm whitespace-nowrap"
+          style={{ background: "var(--bg-paper)", borderColor: "var(--pinch)", color: "var(--pinch)" }}
+        >
+          Выбран: {connectFirst.label} → кликните{" "}
+          {connectFirst.role === "hot" ? "холодный поток / охл. утилиту" : "горячий поток / гор. утилиту"}
+        </div>
+      )}
 
       {/* Inline Loop/Path Shift Bar when a loop, path, or Shift+Click manual sequence is active */}
       {activeSteps && (
         <div
-          className="no-print flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b text-[11.5px]"
+          className="no-print relative z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b text-[11.5px] shrink-0"
           style={{ background: "var(--recovery-soft)", borderColor: "var(--recovery)" }}
         >
           <div className="flex items-center gap-2">
@@ -811,106 +846,127 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable/Zoomable SVG CAD Canvas (or Empty-Project Start Panel) */}
-      <div className="relative flex-1 overflow-auto p-3" onClick={() => onSelect({ kind: "none" })}>
+      {/* Main Scrollable/Zoomable SVG CAD Canvas (or Luminous Empty-Project Welcome Card) */}
+      <div
+        className={`relative flex-1 overflow-auto ${doc.project.streams.length > 0 ? "pt-14 pb-4 px-4" : "p-4"}`}
+        onClick={() => onSelect({ kind: "none" })}
+      >
         {doc.project.streams.length === 0 ? (
           <div className="h-full min-h-[340px] flex items-center justify-center p-4">
             <div
-              className="max-w-lg w-full border rounded-sm p-5 space-y-4 shadow-sm"
-              style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+              className="max-w-[540px] w-full border rounded-2xl overflow-hidden"
+              style={{
+                background: "var(--bg-paper)",
+                borderColor: "var(--border)",
+                boxShadow: "var(--shadow-float)",
+              }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="space-y-1">
-                <div className="text-[14px] font-bold flex items-center gap-2" style={{ color: "var(--text-main)" }}>
-                  <img src="/logo.svg" alt="" className="w-5 h-5" />
-                  <span>{doc.title || "Новый проект"} — готов к вводу данных</span>
+              {/* Subtle AI-Studio Ambient Gradient Header */}
+              <div
+                className="px-6 pt-6 pb-5 space-y-2 border-b"
+                style={{ background: "var(--bg-hero-glow)", borderColor: "var(--border-subtle)" }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <img src="/logo.svg" alt="Hitori" className="w-7 h-7 rounded-lg shadow-xs" />
+                  <div>
+                    <div className="text-[15px] font-semibold tracking-tight" style={{ color: "var(--text-main)" }}>
+                      {doc.title || "Новый проект"}
+                    </div>
+                    <div className="text-[11px] flex items-center gap-2" style={{ color: "var(--text-muted)" }}>
+                      <span>
+                        ΔT<sub>min</sub> = <b className="num" style={{ color: "var(--text-secondary)" }}>{doc.project.dt_min} K</b>
+                      </span>
+                      <span>·</span>
+                      <span>
+                        Утилит: <b className="num" style={{ color: "var(--text-secondary)" }}>{doc.utilities.length}</b>
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <p className="text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
-                  В проекте пока нет технологических потоков (ΔT<sub>min</sub> ={" "}
-                  <b className="num">{doc.project.dt_min} K</b>, утилит:{" "}
-                  <b className="num">{doc.utilities.length}</b>). Добавьте первый поток вручную —
-                  сетка ТО, пинч, составные кривые и БСК рассчитаются автоматически.
+                <p className="text-[12px] leading-relaxed pt-1" style={{ color: "var(--text-secondary)" }}>
+                  Добавьте первый технологический поток или откройте готовый файл — сетка ТО, точка пинча,
+                  составные кривые и целевые затраты рассчитаются мгновенно.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  className="cad-btn cad-btn-primary justify-center py-2 text-[12px]"
-                  onClick={() => onOpenStreamEditor(null, true)}
-                >
-                  <Plus size={14} /> Добавить поток вручную…
-                </button>
-                <button
-                  className="cad-btn justify-center py-2 text-[12px]"
-                  onClick={onOpenNewProject}
-                >
-                  <FilePlus2 size={14} /> Мастер нового проекта…
-                </button>
-                <button
-                  className="cad-btn justify-center py-1.5"
-                  onClick={onOpenProjectFile}
-                >
-                  <FolderOpen size={13} /> Открыть .hitori.json / .int…
-                </button>
-                <button
-                  className="cad-btn justify-center py-1.5"
-                  onClick={onLoadDemo}
-                >
-                  <Sparkles size={13} /> Учебный демо-проект (4 потока)
-                </button>
-              </div>
-
-              {recentFiles.length > 0 && onOpenRecentFile && (
-                <div
-                  className="pt-2 border-t space-y-1.5"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div
-                    className="text-[10.5px] font-semibold flex items-center gap-1"
-                    style={{ color: "var(--text-secondary)" }}
+              <div className="p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    className="cad-btn cad-btn-primary h-9 justify-center text-[12px] rounded-lg"
+                    onClick={() => onOpenStreamEditor(null, true)}
                   >
-                    <Clock size={11} /> Недавние файлы
-                  </div>
-                  <div className="space-y-1 max-h-28 overflow-y-auto">
-                    {recentFiles.slice(0, 5).map((rf) => (
-                      <button
-                        key={rf.path}
-                        type="button"
-                        className="w-full text-left px-2 py-1 rounded-xs border text-[11px] flex items-center justify-between gap-2 hover:opacity-90"
-                        style={{
-                          background: "var(--bg-paper)",
-                          borderColor: "var(--border)",
-                          color: "var(--text-main)",
-                        }}
-                        onClick={() => onOpenRecentFile(rf.path)}
-                        title={rf.path}
-                      >
-                        <span className="truncate font-medium">
-                          {rf.name}{" "}
-                          {rf.title && rf.title !== rf.name && (
-                            <span style={{ color: "var(--text-muted)" }}>— {rf.title}</span>
-                          )}
-                        </span>
-                        <span className="text-[10px] shrink-0 num" style={{ color: "var(--text-muted)" }}>
-                          {rf.openedAt}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                    <Plus size={14} /> Добавить поток…
+                  </button>
+                  <button
+                    type="button"
+                    className="cad-btn h-9 justify-center text-[12px] rounded-lg"
+                    onClick={onOpenNewProject}
+                  >
+                    <FilePlus2 size={14} style={{ color: "var(--accent)" }} /> Мастер проекта…
+                  </button>
+                  <button
+                    type="button"
+                    className="cad-btn h-8 justify-center text-[11.5px] rounded-lg"
+                    onClick={onOpenProjectFile}
+                  >
+                    <FolderOpen size={13} style={{ color: "var(--text-muted)" }} /> Открыть .hitori / .int
+                  </button>
+                  <button
+                    type="button"
+                    className="cad-btn h-8 justify-center text-[11.5px] rounded-lg"
+                    onClick={onLoadDemo}
+                  >
+                    <Sparkles size={13} style={{ color: "var(--accent)" }} /> Демо-проект (4 потока)
+                  </button>
                 </div>
-              )}
 
-              <div
-                className="text-[11px] pt-2 border-t space-y-1"
-                style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
-              >
-                <div>
-                  • <b>Быстрый табличный ввод:</b> внизу в «Таблице потоков» есть строка <code>+</code> — введите{" "}
-                  <code>Имя · T_s · T_t · m·cp</code> и нажмите <b>Enter</b>.
-                </div>
-                <div>
-                  • <b>Вставка из Excel:</b> скопируйте столбцы <code>Имя | T_s | T_t | ΔH (или m·cp)</code> и нажмите{" "}
-                  <b>«Из Excel»</b>.
+                {recentFiles.length > 0 && onOpenRecentFile && (
+                  <div className="pt-3 border-t space-y-1.5" style={{ borderColor: "var(--border-subtle)" }}>
+                    <div
+                      className="text-[10.5px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Clock size={11} /> Недавние файлы
+                    </div>
+                    <div className="space-y-1 max-h-28 overflow-y-auto">
+                      {recentFiles.slice(0, 5).map((rf) => (
+                        <button
+                          key={rf.path}
+                          type="button"
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                          style={{
+                            background: "var(--bg-panel)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-main)",
+                          }}
+                          onClick={() => onOpenRecentFile(rf.path)}
+                          title={rf.path}
+                        >
+                          <span className="truncate font-medium">
+                            {rf.name}{" "}
+                            {rf.title && rf.title !== rf.name && (
+                              <span style={{ color: "var(--text-muted)" }}>— {rf.title}</span>
+                            )}
+                          </span>
+                          <span className="text-[10px] shrink-0 num" style={{ color: "var(--text-muted)" }}>
+                            {rf.openedAt}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className="text-[11px] pt-3 border-t space-y-1 leading-relaxed"
+                  style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+                >
+                  <div>
+                    <b style={{ color: "var(--text-secondary)" }}>Быстрый ввод:</b> строка <code>+</code> в нижней
+                    таблице потоков (<kbd>Enter</kbd>) или вставка из Excel кнопкой <b>«Из Excel»</b>.
+                  </div>
                 </div>
               </div>
             </div>
@@ -921,8 +977,12 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
           width={W * zoom}
           height={layout.totalH * zoom}
           viewBox={`0 0 ${W} ${layout.totalH}`}
-          className="block mx-auto"
-          style={{ background: "var(--bg-paper)" }}
+          className="block mx-auto rounded-xl border"
+          style={{
+            background: "var(--bg-paper)",
+            borderColor: "var(--border-subtle)",
+            boxShadow: "0 2px 10px -4px rgba(15, 23, 42, 0.06)",
+          }}
         >
           <defs>
             <marker id="arr-hot" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
@@ -1591,17 +1651,15 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
         {/* Right-Click CAD Context Menu */}
         {ctxMenu && (
           <div
-            className="no-print fixed z-50 min-w-[215px] py-1 border rounded-xs shadow-xl text-[11.5px]"
+            className="no-print studio-popover fixed z-50 min-w-[225px] p-1 rounded-xl text-[11.5px]"
             style={{
-              left: Math.min(ctxMenu.x, window.innerWidth - 230),
-              top: Math.min(ctxMenu.y, window.innerHeight - 210),
-              background: "var(--bg-paper)",
-              borderColor: "var(--border)",
+              left: Math.min(ctxMenu.x, window.innerWidth - 240),
+              top: Math.min(ctxMenu.y, window.innerHeight - 220),
             }}
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className="px-2.5 py-1 text-[10.5px] font-bold border-b truncate"
+              className="px-2.5 py-1.5 text-[10.5px] font-semibold border-b mb-1 truncate"
               style={{ color: "var(--text-muted)", borderColor: "var(--border-subtle)" }}
             >
               {ctxMenu.label}

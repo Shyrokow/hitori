@@ -828,16 +828,21 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       className="h-full flex flex-col overflow-hidden"
       style={{ background: "var(--bg-panel)", color: "var(--text-main)" }}
     >
-      {/* Header Controls */}
+      {/* Header Controls with subtle AI ambient tint */}
       <div
-        className="px-2.5 py-1.5 border-b flex items-center justify-between gap-1 shrink-0"
-        style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+        className="px-3 py-2 border-b flex items-center justify-between gap-1.5 shrink-0"
+        style={{ background: "var(--bg-ai-subtle)", borderColor: "var(--border-subtle)" }}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Sparkles size={13} style={{ color: "var(--accent)" }} className="shrink-0" />
+        <div className="flex items-center gap-2 min-w-0">
+          <div
+            className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-white shadow-2xs"
+            style={{ background: "var(--bg-ai-grad)" }}
+          >
+            <Sparkles size={12} />
+          </div>
           <div className="min-w-0">
-            <div className="text-[11.5px] font-bold leading-tight truncate">Hitori AI</div>
-            <div className="text-[9.5px] truncate" style={{ color: "var(--text-muted)" }}>
+            <div className="text-[11.5px] font-semibold leading-tight truncate">Hitori AI</div>
+            <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
               {activePreset.label_ru} · {config.model || activePreset.default_model}
             </div>
           </div>
@@ -846,7 +851,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            className={`cad-btn px-1.5 py-0.5 text-[10px] ${config.auto_apply ? "cad-btn-active" : ""}`}
+            className={`cad-btn h-6 px-2 text-[10px] ${config.auto_apply ? "cad-btn-active" : ""}`}
             onClick={() => setConfig((c) => ({ ...c, auto_apply: !c.auto_apply }))}
             title={
               config.auto_apply
@@ -858,20 +863,20 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </button>
           <button
             type="button"
-            className={`cad-btn px-1.5 py-0.5 ${showSettings ? "cad-btn-active" : ""}`}
+            className={`cad-btn-ghost w-6 h-6 justify-center px-0 ${showSettings ? "cad-btn-ghost-active" : ""}`}
             onClick={() => setShowSettings((v) => !v)}
             title="Настройки провайдера, модели и API-ключа"
           >
-            <Settings size={12} />
+            <Settings size={13} />
           </button>
           <button
             type="button"
-            className="cad-btn px-1.5 py-0.5"
+            className="cad-btn-ghost w-6 h-6 justify-center px-0"
             disabled={messages.length === 0 || isSending}
             onClick={() => setMessages([])}
             title="Очистить историю диалога"
           >
-            <Trash2 size={12} />
+            <Trash2 size={13} />
           </button>
         </div>
       </div>
@@ -1217,25 +1222,26 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       )}
 
       {/* Chat Messages Feed */}
-      <div ref={feedRef} className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+      <div ref={feedRef} className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {messages.length === 0 && (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <div
-              className="p-2.5 rounded-xs border space-y-1.5"
-              style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+              className="p-3.5 rounded-xl border space-y-2"
+              style={{ background: "var(--bg-paper)", borderColor: "var(--border-subtle)" }}
             >
-              <div className="flex items-center gap-1.5 font-bold text-[12px]">
+              <div className="flex items-center gap-2 font-semibold text-[12px]">
                 <Sparkles size={14} style={{ color: "var(--accent)" }} />
-                Инженерный ИИ-ассистент Hitori
+                <span>Инженерный ассистент Hitori</span>
               </div>
               <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                Все расчёты, пинч-проверки, расстановка ТО и сплиты выполняются через точное ядро{" "}
-                <b>hint-core</b>. Можно вставлять скриншоты таблиц потоков прямо по <b>Ctrl+V</b>.
+                Расчёты, пинч-проверки, расстановка ТО и сплиты выполняются через точное ядро{" "}
+                <b style={{ color: "var(--text-main)" }}>hint-core</b>. Можно вставлять скриншоты таблиц по{" "}
+                <b style={{ color: "var(--text-main)" }}>Ctrl+V</b>.
               </p>
 
               {needsKey && (
                 <div
-                  className="p-2 rounded-xs border space-y-1.5 text-[10.5px]"
+                  className="p-2.5 rounded-lg border space-y-2 text-[10.5px]"
                   style={{
                     background: "var(--pinch-soft)",
                     borderColor: "var(--pinch)",
@@ -1272,18 +1278,18 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               )}
             </div>
 
-            <div className="space-y-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: "var(--text-muted)" }}>
-                Быстрые команды
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider px-0.5" style={{ color: "var(--text-muted)" }}>
+                Рекомендации ИИ
               </div>
               {quickPrompts.map((q, idx) => (
                 <button
                   key={idx}
                   type="button"
-                  className="w-full text-left px-2.5 py-1.5 rounded-xs border text-[11px] transition-colors hover:opacity-90"
+                  className="w-full text-left px-3 py-2 rounded-xl border text-[11px] font-medium transition-all hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{
                     background: "var(--bg-paper)",
-                    borderColor: "var(--border)",
+                    borderColor: "var(--border-subtle)",
                     color: "var(--text-main)",
                   }}
                   onClick={() => void sendMessage(q.prompt)}
@@ -1301,11 +1307,11 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
           >
             <div
-              className="max-w-[96%] rounded-xs border px-2.5 py-2"
+              className="max-w-[94%] rounded-xl border px-3 py-2"
               style={
                 msg.role === "user"
                   ? {
-                      background: "var(--accent-soft)",
+                      background: "var(--bg-ai-subtle)",
                       borderColor: "var(--accent)",
                       color: "var(--text-main)",
                     }
@@ -1317,7 +1323,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       }
                     : {
                         background: "var(--bg-paper)",
-                        borderColor: "var(--border)",
+                        borderColor: "var(--border-subtle)",
                         color: "var(--text-main)",
                       }
               }
@@ -1390,23 +1396,23 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         )}
       </div>
 
-      {/* Multimodal Attachment Previews + Input Composer */}
+      {/* Multimodal Attachment Previews + Modern Composer */}
       <div
-        className="p-2 border-t space-y-1.5 shrink-0"
-        style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+        className="p-2.5 border-t space-y-2 shrink-0"
+        style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {attachments.map((att, idx) => (
               <div
                 key={idx}
-                className="relative rounded-xs border p-0.5"
+                className="relative rounded-lg border p-0.5"
                 style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
               >
                 <img
                   src={`data:${att.mime_type};base64,${att.base64_data}`}
                   alt={att.filename ?? "Скриншот"}
-                  className="h-12 w-12 object-cover rounded-xs"
+                  className="h-12 w-12 object-cover rounded-md"
                 />
                 <button
                   type="button"
@@ -1422,7 +1428,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         )}
 
-        <div className="flex items-end gap-1.5">
+        <div
+          className="flex items-end gap-1.5 p-1.5 rounded-xl border"
+          style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -1436,7 +1445,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           />
           <button
             type="button"
-            className="cad-btn px-2 py-1.5 shrink-0"
+            className="cad-btn-ghost w-7 h-7 justify-center px-0 shrink-0 rounded-lg"
             disabled={isSending}
             onClick={() => fileInputRef.current?.click()}
             title="Прикрепить скриншот таблицы потоков (или вставьте по Ctrl+V)"
@@ -1446,7 +1455,8 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
           <textarea
             rows={2}
-            className="cad-input flex-1 text-[11.5px] resize-none leading-snug"
+            className="flex-1 bg-transparent border-0 outline-none text-[11.5px] resize-none leading-snug py-1 px-0.5"
+            style={{ color: "var(--text-main)" }}
             placeholder="Спросите про пинч, попросите собрать сеть или вставьте скриншот (Ctrl+V)..."
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
@@ -1461,12 +1471,12 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
           <button
             type="button"
-            className="cad-btn cad-btn-primary px-2.5 py-1.5 shrink-0"
+            className="cad-btn cad-btn-primary w-7 h-7 justify-center px-0 shrink-0 rounded-lg"
             disabled={isSending || (!inputText.trim() && attachments.length === 0)}
             onClick={() => void sendMessage()}
             title="Отправить (Enter)"
           >
-            {isSending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+            {isSending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
           </button>
         </div>
       </div>
