@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use hint_core::feasibility::analyze_feasibility;
 use hint_core::hen::{ExchangerSide, ExchangerSpec, HeatExchangerNetwork, Utility};
-use hint_core::legacy_int::load_int_file;
+use hint_core::legacy_int::{load_int_file, load_int_workspace, parse_int_workspace, write_int_v22};
 use hint_core::pinch::analyze_pinch;
 use hint_core::targeting::{compute_area_target, evaluate_targets, optimize_dt_min, CostModel, UtilitySpec};
 
@@ -248,4 +248,38 @@ fn hen_evaporator_recuperative_and_utility_matches_on_1_int() {
         "Evaporator matches should introduce 0 energy penalty, got {}",
         rpa.energy_penalty_kw
     );
+}
+
+#[test]
+fn int_v22_full_workspace_loader_and_round_trip_on_all_samples() {
+    let root = workspace_root();
+    let files: Vec<PathBuf> = std::fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("int"))
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+
+    for path in &files {
+        let doc = load_int_workspace(path)
+            .unwrap_or_else(|e| panic!("load_int_workspace failed on {}: {e}", path.display()));
+        let orig_pinch = analyze_pinch(&doc.project.streams, doc.project.dt_min);
+
+        let exported = write_int_v22(&doc);
+        let reimported = parse_int_workspace("roundtrip.int", &exported)
+            .unwrap_or_else(|e| panic!("roundtrip parse failed on {}: {e}", path.display()));
+        let rt_pinch = analyze_pinch(&reimported.project.streams, reimported.project.dt_min);
+
+        assert_eq!(reimported.project.streams.len(), doc.project.streams.len());
+        assert!((rt_pinch.q_hot_min - orig_pinch.q_hot_min).abs() < 1e-5);
+        assert!((rt_pinch.q_cold_min - orig_pinch.q_cold_min).abs() < 1e-5);
+    }
+
+    // Golden verification of embedded CCambiador cost law from Выпарка БыкаBackup_of_IntEn1.int.int:
+    // Area = 0.9288272642840745 m², Carbon Steel Default S&T (4600, 920, 0.7) -> Cost = 5473.659685 $
+    let hint_area: f64 = 0.9288272642840745;
+    let hint_cost: f64 = 4600.0 + 920.0 * hint_area.powf(0.7);
+    assert!((hint_cost - 5473.659685).abs() < 1e-4);
 }

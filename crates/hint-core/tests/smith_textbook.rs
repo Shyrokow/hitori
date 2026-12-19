@@ -164,7 +164,9 @@ fn cost_catalog_lang_factor_and_phi_factor_work() {
     let c_base = estimate_cost_correlation("default_st", "cs", "150", CEPCI_1999_BASE).unwrap();
     assert!((c_base.a - 4600.0).abs() < 1e-6);
     let c_ss = estimate_cost_correlation("default_st", "ss316", "300", CEPCI_1999_BASE).unwrap();
-    assert!(c_ss.b > c_base.b * 3.0);
+    // Exact HINT 2.2 formula: F_M,eff = 0.606 * 5.88^0.57, F_P(300 psi) = 1.15
+    let expected_mult = 0.606 * 5.88_f64.powf(0.57) * 1.15;
+    assert!((c_ss.b - c_base.b * expected_mult).abs() < 1e-6);
 
     let phi = mixed_spec_phi_factor(
         CostCorrelation { a: 10000.0, b: 849.0, c: 0.81 },
@@ -181,12 +183,13 @@ fn decodes_true_212_byte_int_economics_and_runs_exergy_retrofit_sensitivity_dist
         return;
     }
     let project = load_int_file(&path).unwrap();
-    // Exact economics decoded from true 212-byte header of 1.int:
+    // Exact economics decoded from true 212-byte header of 1.int (verified via Ghidra FUN_0044da30):
+    // 0x8C (+0x5b8) = payback_years (2.4), 0x98 (+0x5c8) = lang_factor (1.0), 0xA0 (+0x5c0) = interest_rate% (4.5%)
     assert!((project.economics.op_cost_hot - 300.0).abs() < 1e-6);
     assert!((project.economics.op_cost_cold - 30.0).abs() < 1e-6);
-    assert!((project.economics.interest_rate - 0.024).abs() < 1e-6);
+    assert!((project.economics.payback_years - 2.4).abs() < 1e-6);
     assert!((project.economics.lang_factor - 1.0).abs() < 1e-6);
-    assert!((project.economics.payback_years - 4.5).abs() < 1e-6);
+    assert!((project.economics.interest_rate - 0.045).abs() < 1e-6);
     assert!((project.streams[0].physical_props.thermal_conductivity - 0.6).abs() < 1e-6);
 
     let doc = WorkspaceDocument::from_project("1.int", project);

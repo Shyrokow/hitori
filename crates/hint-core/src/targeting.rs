@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cost_catalog::mixed_spec_phi_factor;
-use crate::document::AnalysisSettings;
+use crate::document::{AnalysisSettings, AnnualizationMode};
 use crate::model::{CostCorrelation, Stream, StreamKind};
 use crate::pinch::{analyze_pinch, PinchProblemKind, PinchResult};
 use crate::thermal::{ahmad_smith_shells_exact, ft_1_2_shells};
@@ -64,6 +64,48 @@ impl CostModel {
         }
         let f = (1.0 + self.interest_rate).powf(self.lifetime_years);
         self.interest_rate * f / (f - 1.0)
+    }
+
+    /// Exact HINT 2.2 (`FUN_0045a370`, `0x0045a84d..0x0045a8c9`) multi-year financing multiplier:
+    /// `M_HINT = (1 / N) * Σ_{k=0..⌈N⌉-1} (1 + i)^k`.
+    /// At `i = 0` this equals `1.0`; at `i = 10%, N = 5` this equals `1.22102`.
+    pub fn hint_capital_multiplier(&self) -> f64 {
+        if self.lifetime_years <= EPS {
+            return 1.0;
+        }
+        let n = self.lifetime_years;
+        let mut sum = 0.0;
+        let mut k: i32 = 0;
+        while (k as f64) < n {
+            sum += (1.0 + self.interest_rate).powi(k) / n;
+            k += 1;
+        }
+        sum
+    }
+
+    /// Total capital cost adjusted for the selected annualization convention.
+    /// - `StandardCrf`: installed equipment CAPEX (`Lang * C_cap`).
+    /// - `HintLegacy`: HINT 2.2 financed CAPEX (`FUN_0045a370` = `installed_capex * M_HINT`).
+    pub fn total_capital_with_mode(&self, installed_capex: f64, mode: AnnualizationMode) -> f64 {
+        match mode {
+            AnnualizationMode::StandardCrf => installed_capex,
+            AnnualizationMode::HintLegacy => installed_capex * self.hint_capital_multiplier(),
+        }
+    }
+
+    /// Annualized capital cost (`$/yr`) for the selected annualization convention.
+    pub fn annualized_capital_with_mode(&self, installed_capex: f64, mode: AnnualizationMode) -> f64 {
+        match mode {
+            AnnualizationMode::StandardCrf => installed_capex * self.annualization_factor(),
+            AnnualizationMode::HintLegacy => {
+                let total_hint = installed_capex * self.hint_capital_multiplier();
+                if self.lifetime_years <= EPS {
+                    total_hint
+                } else {
+                    total_hint / self.lifetime_years
+                }
+            }
+        }
     }
 
     /// Unified network equipment capital cost (`Smith 2000, eq. 4.37`):
@@ -841,13 +883,17 @@ pub fn evaluate_targets_with_settings(
     };
 
     let capex_unified = cost.capital_cost(eff_area, eff_n);
-    let capex_ap_bp = cost.capital_cost_split(area_ap, n_ap, area_bp, n_bp);
-    let capital_cost_total = if settings.split_capex_above_below {
-        capex_ap_bp
+    let capex_ap_bp_raw = cost.capital_cost_split(area_ap, n_ap, area_bp, n_bp);
+    let capex_raw = if settings.split_capex_above_below {
+        capex_ap_bp_raw
     } else {
         capex_unified
     };
-    let capital_cost_annual = capital_cost_total * cost.annualization_factor();
+    let capital_cost_total = cost.total_capital_with_mode(capex_raw, settings.annualization_mode);
+    let capital_cost_ap_bp =
+        cost.total_capital_with_mode(capex_ap_bp_raw, settings.annualization_mode);
+    let capital_cost_annual =
+        cost.annualized_capital_with_mode(capex_raw, settings.annualization_mode);
     let total_annual_cost = operating_cost + capital_cost_annual;
 
     TargetSummary {
@@ -864,7 +910,7 @@ pub fn evaluate_targets_with_settings(
         shells_below: area_res.shells_below,
         operating_cost,
         capital_cost_total,
-        capital_cost_ap_bp: capex_ap_bp,
+        capital_cost_ap_bp,
         capital_cost_annual,
         total_annual_cost,
         problem_kind: pinch.problem_kind,
@@ -1046,5 +1092,37 @@ mod tests {
         let opt = optimize_dt_min(&streams, 2.0, 40.0, &cost);
         assert!(opt.total_annual_cost <= at_5.total_annual_cost + 1e-6);
         assert!(opt.total_annual_cost <= at_25.total_annual_cost + 1e-6);
+    }
+
+    #[test]
+    fn hint_legacy_annualization_matches_ghidra_fun_0045a370() {
+        let cost = CostModel {
+            interest_rate: 0.10,
+            lifetime_years: 5.0,
+            lang_factor: 3.4,
+            ..CostModel::default()
+        };
+        // (1/5) * (1 + 1.1 + 1.21 + 1.331 + 1.4641) = 6.1051 / 5 = 1.22102
+        let mult = cost.hint_capital_multiplier();
+        assert!((mult - 1.22102).abs() < 1e-9, "got {mult}");
+
+        let installed = 100_000.0;
+        let tot_hint = cost.total_capital_with_mode(installed, AnnualizationMode::HintLegacy);
+        let ann_hint = cost.annualized_capital_with_mode(installed, AnnualizationMode::HintLegacy);
+        let ann_crf = cost.annualized_capital_with_mode(installed, AnnualizationMode::StandardCrf);
+        assert!((tot_hint - 122_102.0).abs() < 1e-6);
+        assert!((ann_hint - 24_420.4).abs() < 1e-6);
+        assert!((ann_crf - 26_379.748079).abs() < 1e-3);
+
+        // At 0% interest both modes agree identically
+        let zero_i = CostModel {
+            interest_rate: 0.0,
+            lifetime_years: 5.0,
+            ..cost
+        };
+        let a_crf = zero_i.annualized_capital_with_mode(installed, AnnualizationMode::StandardCrf);
+        let a_hint = zero_i.annualized_capital_with_mode(installed, AnnualizationMode::HintLegacy);
+        assert!((a_crf - 20_000.0).abs() < 1e-9);
+        assert!((a_hint - 20_000.0).abs() < 1e-9);
     }
 }

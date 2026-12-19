@@ -1,11 +1,14 @@
-import React from "react";
-import { Calculator, DollarSign, GitFork, Plus, Trash2, Wrench } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Calculator, DollarSign, GitFork, Plus, Sigma, SlidersHorizontal, Trash2, Wrench } from "lucide-react";
+import { evaluateEnthalpyFormula } from "../../api/tauriBridge";
 import {
   streamDh,
   streamKind,
   streamMcp,
   streamTs,
   streamTt,
+  type AnnualizationMode,
+  type FormulaMode,
   type HeatExchanger,
   type Stream,
   type WorkspaceAnalysis,
@@ -23,7 +26,8 @@ interface InspectorPanelProps {
   onOpenHtcWizard: (streamId: number) => void;
   onOpenCostWizard: (targetStreamId: number | null) => void;
   onOpenThermalVerify: (exchangerId: number) => void;
-  onSetSplit: (streamId: number, fractions: number[]) => Promise<void>;
+  onOpenExchangerSpec: (exchangerId: number) => void;
+  onOpenSplitModal: (streamId: number) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -35,7 +39,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenHtcWizard,
   onOpenCostWizard,
   onOpenThermalVerify,
-  onSetSplit,
+  onOpenExchangerSpec,
+  onOpenSplitModal,
 }) => {
   const { document: doc, hen_eval, pinch, exchanger_profiles } = analysis;
   const uT = doc.project.temperature_scale === "Kelvin" ? "K" : "°C";
@@ -45,6 +50,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const tpCold = pinch.pinch_temperatures_shifted[0] !== undefined
     ? pinch.pinch_temperatures_shifted[0] - pinch.dt_min / 2
     : null;
+
+  const [showFormulaBox, setShowFormulaBox] = useState(false);
+  const [formulaMode, setFormulaMode] = useState<FormulaMode>("EnthalpyOfTemp");
+  const [formulaText, setFormulaText] = useState("");
+  const [formulaSegments, setFormulaSegments] = useState(8);
+  const [formulaError, setFormulaError] = useState<string | null>(null);
+
+  const selectedStreamId = selected.kind === "stream" ? selected.id : null;
+  useEffect(() => {
+    setFormulaError(null);
+    if (selectedStreamId !== null) {
+      const st = doc.project.streams.find((x) => x.id === selectedStreamId);
+      setFormulaText(st?.enthalpy_formula ?? "");
+    }
+  }, [selectedStreamId]);
 
   const updateStream = (id: number, fn: (s: Stream) => Stream) => {
     onUpdateDocument((d) => ({
@@ -100,7 +120,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   type="number"
                   className="cad-input w-full num"
                   value={Number(hx.duty.toFixed(2))}
-                  onChange={(e) => onUpdateExchanger({ ...hx, duty: Math.max(0.01, Number(e.target.value) || 1) })}
+                  onChange={(e) =>
+                    onUpdateExchanger({
+                      ...hx,
+                      duty: Math.max(0.01, Number(e.target.value) || 1),
+                      spec:
+                        hx.spec?.mode === "UserEnthalpy"
+                          ? { ...hx.spec, user_duty: Math.max(0.01, Number(e.target.value) || 1) }
+                          : null,
+                    })
+                  }
                 />
               </label>
               <label>
@@ -115,6 +144,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 />
               </label>
             </div>
+            <div className="flex items-center justify-between text-[10.5px] px-1.5 py-1 rounded-xs border" style={{ background: "var(--bg-paper)", borderColor: "var(--border-subtle)" }}>
+              <span style={{ color: "var(--text-muted)" }}>Режим спецификации:</span>
+              <span className="font-semibold" style={{ color: hx.spec ? "var(--accent)" : "var(--text-secondary)" }}>
+                {hx.spec?.mode === "UserEnthalpy"
+                  ? "Задана Q"
+                  : hx.spec?.mode === "UserTemperatures"
+                  ? "3 температуры"
+                  : hx.spec?.mode === "ExhaustCold"
+                  ? "Tick-Off Хол."
+                  : hx.spec?.mode === "ExhaustHot"
+                  ? "Tick-Off Гор."
+                  : "Фиксированный"}
+              </span>
+            </div>
+            <button
+              className="cad-btn cad-btn-primary w-full justify-center py-1.5"
+              onClick={() => onOpenExchangerSpec(hx.id)}
+            >
+              <SlidersHorizontal size={12} /> Спецификация ТО (режимы и температуры)…
+            </button>
           </div>
 
           {/* Computed KPI table */}
@@ -318,29 +367,104 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             className="border rounded-xs p-2 space-y-1.5"
             style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-1">
               <span className="font-semibold text-[11px]">
                 Кривая T–H ({s.points.length > 2 ? "Нелинейная" : "Линейная"}, {s.points.length} т.)
               </span>
-              <button
-                className="cad-btn"
-                onClick={() =>
-                  updateStream(s.id, (cur) => {
-                    const last = cur.points[cur.points.length - 1];
-                    const prev = cur.points[cur.points.length - 2] ?? last;
-                    const mid = {
-                      temperature: Number(((prev.temperature + last.temperature) / 2).toFixed(2)),
-                      enthalpy: Number(((prev.enthalpy + last.enthalpy) / 2).toFixed(2)),
-                    };
-                    const pts = [...cur.points];
-                    pts.splice(pts.length - 1, 0, mid);
-                    return { ...cur, is_phase_change: false, points: pts };
-                  })
-                }
-              >
-                <Plus size={11} /> Излом
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  className={`cad-btn ${showFormulaBox ? "cad-btn-active" : ""}`}
+                  title="Задать кривую формулой H = f(T) или T = f(H)"
+                  onClick={() => setShowFormulaBox((v) => !v)}
+                >
+                  <Sigma size={11} /> f(T)
+                </button>
+                <button
+                  className="cad-btn"
+                  onClick={() =>
+                    updateStream(s.id, (cur) => {
+                      const last = cur.points[cur.points.length - 1];
+                      const prev = cur.points[cur.points.length - 2] ?? last;
+                      const mid = {
+                        temperature: Number(((prev.temperature + last.temperature) / 2).toFixed(2)),
+                        enthalpy: Number(((prev.enthalpy + last.enthalpy) / 2).toFixed(2)),
+                      };
+                      const pts = [...cur.points];
+                      pts.splice(pts.length - 1, 0, mid);
+                      return { ...cur, is_phase_change: false, points: pts };
+                    })
+                  }
+                >
+                  <Plus size={11} /> Излом
+                </button>
+              </div>
             </div>
+            {showFormulaBox && (
+              <div
+                className="border rounded-xs p-2 space-y-1.5"
+                style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+              >
+                <div className="grid grid-cols-2 gap-1">
+                  <select
+                    className="cad-input text-[10.5px]"
+                    value={formulaMode}
+                    onChange={(e) => setFormulaMode(e.target.value as FormulaMode)}
+                  >
+                    <option value="EnthalpyOfTemp">H = f(T)</option>
+                    <option value="TempOfEnthalpy">T = f(H)</option>
+                  </select>
+                  <label className="flex items-center gap-1 text-[10px]" style={{ color: "var(--text-muted)" }}>
+                    <span>Сегм.:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      className="cad-input w-full num"
+                      value={formulaSegments}
+                      onChange={(e) => setFormulaSegments(Math.max(1, Math.min(200, Number(e.target.value) || 8)))}
+                    />
+                  </label>
+                </div>
+                <input
+                  className="cad-input w-full num text-[11px]"
+                  placeholder={formulaMode === "EnthalpyOfTemp" ? "напр.: 2.5*T + 0.004*T^2" : "напр.: 150 + 0.25*H"}
+                  value={formulaText}
+                  onChange={(e) => setFormulaText(e.target.value)}
+                />
+                {formulaError && (
+                  <div className="text-[10px]" style={{ color: "var(--hot)" }}>
+                    {formulaError}
+                  </div>
+                )}
+                <button
+                  className="cad-btn cad-btn-primary w-full justify-center"
+                  onClick={async () => {
+                    try {
+                      setFormulaError(null);
+                      const pts = await evaluateEnthalpyFormula(
+                        formulaText,
+                        formulaMode,
+                        ts,
+                        tt,
+                        Math.abs(dh),
+                        formulaSegments,
+                        isHot ? "Hot" : "Cold"
+                      );
+                      updateStream(s.id, (cur) => ({
+                        ...cur,
+                        is_phase_change: false,
+                        points: pts,
+                        enthalpy_formula: formulaText.trim(),
+                      }));
+                    } catch (err) {
+                      setFormulaError(String(err));
+                    }
+                  }}
+                >
+                  Построить кривую по формуле
+                </button>
+              </div>
+            )}
             {s.points.length > 2 && (
               <div className="space-y-1 max-h-36 overflow-auto">
                 {s.points.map((pt, pi) => (
@@ -443,9 +567,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
             <button
               className="cad-btn justify-center"
-              onClick={() => onSetSplit(s.id, sp ? [] : [0.5, 0.5])}
+              onClick={() => onOpenSplitModal(s.id)}
             >
-              <GitFork size={12} /> {sp ? "Удалить расщепление" : "Расщепить поток (50% / 50%)"}
+              <GitFork size={12} />{" "}
+              {sp
+                ? `Настроить сплит (${sp.fractions.length} ветв.${sp.t_mix !== undefined && sp.t_mix !== null ? `, T_mix=${sp.t_mix.toFixed(1)}` : ""})…`
+                : "Расщепить поток (HINT Dialog 151/152)…"}
             </button>
           </div>
         </div>
@@ -620,6 +747,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 }
               />
             </label>
+          </div>
+          <div className="flex items-center justify-between pt-0.5">
+            <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Аннуитет CAPEX:</span>
+            <select
+              className="cad-input text-[10.5px]"
+              value={doc.settings.annualization_mode ?? "StandardCrf"}
+              onChange={(e) =>
+                onUpdateDocument((d) => ({
+                  ...d,
+                  settings: {
+                    ...d.settings,
+                    annualization_mode: e.target.value as AnnualizationMode,
+                  },
+                }))
+              }
+            >
+              <option value="StandardCrf">CRF Смита (стандарт)</option>
+              <option value="HintLegacy">HINT 2.2 (совместимость)</option>
+            </select>
           </div>
           <button className="cad-btn w-full justify-center" onClick={() => onOpenCostWizard(null)}>
             <DollarSign size={12} /> Мастер стоимости и таблица Ланга

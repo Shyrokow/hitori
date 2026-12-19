@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::cost_catalog::CostCorrelationSpec;
+
 /// 2D rectangle (used for Grid Diagram layout compatibility with legacy HINT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Rect {
@@ -252,6 +254,12 @@ pub struct Stream {
     /// Optional Integrity Area assignment.
     #[serde(default)]
     pub integrity_area_id: Option<usize>,
+    /// Optional symbolic `H = f(T)` or `T = f(H)` formula used to generate piecewise points.
+    #[serde(default)]
+    pub enthalpy_formula: Option<String>,
+    /// Optional HINT 2.2 cost correlation wizard indices (type, material, pressure, CEPCI).
+    #[serde(default)]
+    pub cost_spec: Option<CostCorrelationSpec>,
 }
 
 impl Stream {
@@ -281,6 +289,8 @@ impl Stream {
             physical_props: PhysicalProperties::default(),
             htc_correlation_id: None,
             integrity_area_id: None,
+            enthalpy_formula: None,
+            cost_spec: None,
         }
     }
 
@@ -308,6 +318,8 @@ impl Stream {
             physical_props: PhysicalProperties::default(),
             htc_correlation_id: None,
             integrity_area_id: None,
+            enthalpy_formula: None,
+            cost_spec: None,
         }
     }
 
@@ -426,6 +438,82 @@ impl Stream {
             first.temperature
         } else {
             last.temperature
+        }
+    }
+
+    /// Evaluates cumulative enthalpy `H(T)` with linear extrapolation beyond `[T_supply, T_target]`,
+    /// mirroring HINT 2.2 (`FUN_0043a690`) so out-of-range exchanger specs are caught by `Run Status` Rule #4.
+    pub fn enthalpy_at_temp_extrapolated(&self, t: f64) -> f64 {
+        if self.points.len() < 2 {
+            return 0.0;
+        }
+        for pair in self.points.windows(2) {
+            let (t0, h0) = (pair[0].temperature, pair[0].enthalpy);
+            let (t1, h1) = (pair[1].temperature, pair[1].enthalpy);
+            let lo = t0.min(t1);
+            let hi = t0.max(t1);
+            if t >= lo - 1e-9 && t <= hi + 1e-9 {
+                let dt = t1 - t0;
+                if dt.abs() < 1e-9 {
+                    return h1;
+                }
+                let frac = (t - t0) / dt;
+                return h0 + frac * (h1 - h0);
+            }
+        }
+        let first = self.points.first().unwrap();
+        let last = self.points.last().unwrap();
+        let (p0, p1) = if (t - first.temperature).abs() <= (t - last.temperature).abs() {
+            (&self.points[0], &self.points[1])
+        } else {
+            (
+                &self.points[self.points.len() - 2],
+                &self.points[self.points.len() - 1],
+            )
+        };
+        let dt = p1.temperature - p0.temperature;
+        if dt.abs() < 1e-9 {
+            p1.enthalpy
+        } else {
+            p0.enthalpy + (t - p0.temperature) * (p1.enthalpy - p0.enthalpy) / dt
+        }
+    }
+
+    /// Evaluates temperature `T(H)` with linear extrapolation beyond `[0, ΔH]`,
+    /// mirroring HINT 2.2 (`FUN_0043aba0`).
+    pub fn temp_at_enthalpy_extrapolated(&self, h_val: f64) -> f64 {
+        if self.points.len() < 2 {
+            return self.t_supply();
+        }
+        for pair in self.points.windows(2) {
+            let (t0, h0) = (pair[0].temperature, pair[0].enthalpy);
+            let (t1, h1) = (pair[1].temperature, pair[1].enthalpy);
+            let lo = h0.min(h1);
+            let hi = h0.max(h1);
+            if h_val >= lo - 1e-9 && h_val <= hi + 1e-9 {
+                let dh = h1 - h0;
+                if dh.abs() < 1e-9 {
+                    return t1;
+                }
+                let frac = (h_val - h0) / dh;
+                return t0 + frac * (t1 - t0);
+            }
+        }
+        let first = self.points.first().unwrap();
+        let last = self.points.last().unwrap();
+        let (p0, p1) = if (h_val - first.enthalpy).abs() <= (h_val - last.enthalpy).abs() {
+            (&self.points[0], &self.points[1])
+        } else {
+            (
+                &self.points[self.points.len() - 2],
+                &self.points[self.points.len() - 1],
+            )
+        };
+        let dh = p1.enthalpy - p0.enthalpy;
+        if dh.abs() < 1e-9 {
+            p1.temperature
+        } else {
+            p0.temperature + (h_val - p0.enthalpy) * (p1.temperature - p0.temperature) / dh
         }
     }
 }

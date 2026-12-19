@@ -3,15 +3,21 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AnalysisSettings,
   CostCatalogResponse,
-  CostCorrelation,
+  CostCorrelationEstimate,
   CostModel,
   DtMinSweepResponse,
+  FixedUaSimulationResult,
+  FormulaMode,
   FurnaceEvaluation,
   GeneratedReport,
   HeatExchanger,
   HtcEstimate,
+  NetworkSensitivityParameter,
+  NetworkSensitivityResult,
+  ParametricPreviewResult,
   PhysicalProperties,
   PlaceExchangerRequest,
+  PlaceParametricExchangerRequest,
   ReportSections,
   RetrofitAnalysisResult,
   SampleFileInfo,
@@ -20,6 +26,10 @@ import type {
   ShiftCostPoint,
   ShiftStep,
   Stream,
+  StreamKind,
+  StreamSplit,
+  SweepValues,
+  TempEnthalpyPoint,
   ThermalVerificationInput,
   ThermalVerificationResult,
   WorkspaceAnalysis,
@@ -36,6 +46,10 @@ export async function listSampleIntFiles(): Promise<SampleFileInfo[]> {
 
 export async function openIntFile(path: string): Promise<WorkspaceAnalysis> {
   return invoke("open_int_file", { path });
+}
+
+export async function exportIntFile(path: string, document: WorkspaceDocument): Promise<void> {
+  return invoke("export_int_file", { path, document });
 }
 
 export async function openJsonFile(path: string): Promise<WorkspaceAnalysis> {
@@ -83,6 +97,20 @@ export async function placeExchanger(
   return invoke("place_exchanger_cmd", { document, req });
 }
 
+export async function placeParametricExchanger(
+  document: WorkspaceDocument,
+  req: PlaceParametricExchangerRequest
+): Promise<WorkspaceAnalysis> {
+  return invoke("place_parametric_exchanger_cmd", { document, req });
+}
+
+export async function previewParametricExchanger(
+  document: WorkspaceDocument,
+  req: PlaceParametricExchangerRequest
+): Promise<ParametricPreviewResult> {
+  return invoke("preview_parametric_exchanger_cmd", { document, req });
+}
+
 export async function updateExchanger(
   document: WorkspaceDocument,
   exchanger: HeatExchanger
@@ -103,6 +131,21 @@ export async function setStreamSplit(
   fractions: number[]
 ): Promise<WorkspaceAnalysis> {
   return invoke("set_stream_split_cmd", { document, streamId, fractions });
+}
+
+export async function setRangedSplit(
+  document: WorkspaceDocument,
+  streamId: number,
+  split: StreamSplit | null
+): Promise<WorkspaceAnalysis> {
+  return invoke("set_ranged_split_cmd", { document, streamId, split });
+}
+
+export async function autoCalculateSplitTemps(
+  document: WorkspaceDocument,
+  streamId: number
+): Promise<WorkspaceAnalysis> {
+  return invoke("auto_calculate_split_temps_cmd", { document, streamId });
 }
 
 export async function applyLoopPathShift(
@@ -150,13 +193,35 @@ export async function estimateCostCorrelation(
   equipmentId: string,
   materialId: string,
   pressureId: string,
-  cepciCurrent: number
-): Promise<CostCorrelation> {
+  cepciCurrent: number,
+  areaM2: number | null = null
+): Promise<CostCorrelationEstimate> {
   return invoke("estimate_cost_correlation_cmd", {
     equipmentId,
     materialId,
     pressureId,
     cepciCurrent,
+    areaM2,
+  });
+}
+
+export async function evaluateEnthalpyFormula(
+  formula: string,
+  mode: FormulaMode,
+  tSupply: number,
+  tTarget: number,
+  hTotal: number,
+  numSegments: number,
+  kind: StreamKind
+): Promise<TempEnthalpyPoint[]> {
+  return invoke("evaluate_enthalpy_formula_cmd", {
+    formula,
+    mode,
+    tSupply,
+    tTarget,
+    hTotal,
+    numSegments,
+    kind,
   });
 }
 
@@ -179,6 +244,46 @@ export async function runSensitivity(
     minVal,
     maxVal,
     numPoints,
+  });
+}
+
+export async function runSensitivitySweep(
+  document: WorkspaceDocument,
+  parameter: SensitivityParameter,
+  sweep: SweepValues
+): Promise<SensitivityResult> {
+  return invoke("run_sensitivity_sweep_cmd", {
+    document,
+    parameter,
+    sweep,
+  });
+}
+
+export async function simulateFixedUa(
+  document: WorkspaceDocument,
+  uaOverrides: Record<number, number> = {},
+  calcSequence: number[] | null = null
+): Promise<FixedUaSimulationResult> {
+  return invoke("simulate_fixed_ua_cmd", {
+    document,
+    uaOverrides,
+    calcSequence,
+  });
+}
+
+export async function runNetworkSensitivity(
+  document: WorkspaceDocument,
+  parameter: NetworkSensitivityParameter,
+  sweep: SweepValues,
+  uaOverrides: Record<number, number> = {},
+  calcSequence: number[] | null = null
+): Promise<NetworkSensitivityResult> {
+  return invoke("run_network_sensitivity_cmd", {
+    document,
+    parameter,
+    sweep,
+    uaOverrides,
+    calcSequence,
   });
 }
 
@@ -225,6 +330,15 @@ export async function pickSaveProjectFile(defaultName: string): Promise<string |
       ? defaultName
       : `${defaultName.replace(/\.int$/i, "")}.hitori.json`,
     filters: [{ name: "Hitori JSON (*.hitori.json)", extensions: ["json"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickExportIntFile(defaultName: string): Promise<string | null> {
+  const base = defaultName.replace(/\.(hitori\.json|hint\.json|json|int)$/i, "");
+  const selected = await save({
+    defaultPath: `${base}.int`,
+    filters: [{ name: "HINT 2.2 Project (*.int)", extensions: ["int"] }],
   });
   return typeof selected === "string" ? selected : null;
 }

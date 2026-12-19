@@ -182,6 +182,107 @@
    * Отчёт [docs/GHIDRA_RE_REPORT.md](docs/GHIDRA_RE_REPORT.md) дополнен Приложением А — картой ключевых адресов и функций `IntEn.exe`.
    * Синхронизированы со статусом `Hitori` v2.0 и итогами Ghidra все ранее созданные документы: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HINT_ORIGINAL_SPEC.md](docs/HINT_ORIGINAL_SPEC.md), [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md), [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md), [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md), [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) и [README.md](README.md).
 
-### Следующие шаги (открытый бэклог)
-* [ ] Ветка `feat/hint-exact-hx-and-splits`: переработка теплообменников (4 режима × 5 типов концов + итеративный решатель сети) и интервального расщепления потоков (`T_from`, `T_to_1`, `T_to_2`, ползунок `% / m·cp / H`, `Calculate temperatures`) в `hint-core` + `src-tauri` + `ui/`, синхронизация точных 22/33/6 стоимостных таблиц и расширение `.int` импорта/экспорта.
+### Фаза D2 — Этап 1 (`feat/core-exact-costs-and-formulas`): точные стоимости HINT 2.2, аннуитет и формулы `H(T) / T(H)`
+Утверждён 6-этапный план внедрения всех возможностей HINT 2.2 до релиза **`v0.3.0`** (зафиксирован в [docs/MASTER_PROJECT_DOC.md](docs/MASTER_PROJECT_DOC.md) §8.1). Выполнен **Этап 1**:
+1. **Точный каталог стоимостей (`crates/hint-core/src/cost_catalog.rs`):**
+   * Заменены приближённые значения на точные IEEE-754 таблицы из `FUN_00426f50` / `FUN_0043b360`: **все 22 типа ТО** (`hint_index: 0..21`, + сохранён пластинчатый ТО как расширение Hitori), **все 33 материала** (`Carbon Steel = 4`, точная формула $F_{M,\text{eff}} = 0.606 \cdot A^{0.13} \cdot F_{M,\text{base}}^{0.57}$ при заданной площади $A$ и $0.606 \cdot F_{M,\text{base}}^{0.57}$ на уровне потока), **все 6 классов давления** (вкл. `Full Vacuum = 1.05`).
+   * Добавлены `CostCorrelationSpec`, `CostCorrelationEstimate` (с проверкой $A \in [A_{\min}, A_{\max}]$ и предупреждением `area_warning`) и индексный расчёт `estimate_cost_correlation_by_spec`.
+2. **Совместимость аннуитета (`document.rs`, `targeting.rs`, `hen.rs`):**
+   * В `AnalysisSettings` добавлен переключатель `AnnualizationMode` (`StandardCrf` по Смиту по умолчанию vs `HintLegacy` — точный расчёт `FUN_0045a370`: $M_{\text{HINT}} = \frac{1}{N} \sum_{k=0}^{\lceil N \rceil - 1}(1+i)^k$, годовой CAPEX $= C_{\text{tot,HINT}} / N$). Применено единообразно в целеуказании и оценке сети ТО.
+3. **Парсер уравнений нелинейных потоков (`crates/hint-core/src/expr.rs`, `model.rs`):**
+   * Написан собственный zero-dep парсер математических выражений (`+ - * / ^`, научная нотация, `ln/log/log10/log2/exp/sqrt/abs/sin/cos/tan/pow/min/max`, `pi/e`, переменные `T/H/x`) и сэмплер `sample_stream_formula` для режимов `H = f(T)` и `T = f(H)` с нормализацией $H_0 = 0$ и проверкой физической монотонности.
+   * В `Stream` добавлены обратно совместимые опциональные поля `enthalpy_formula` и `cost_spec`.
+4. **Tauri IPC и UI (`src-tauri/src/lib.rs`, `WorkstationModals.tsx`, `InspectorPanel.tsx`):**
+   * Обновлён `estimate_cost_correlation_cmd` (поддержка опорной площади `area_m2` и возврат `CostCorrelationEstimate`), добавлена команда `evaluate_enthalpy_formula_cmd`.
+   * Обновлён **Мастер стоимости** (`CostAndLangModal`): 22+1 типов ТО, 33 материала, 6 давлений, поле опорной площади $A$, вывод $F_{M,\text{eff}}, F_P, \text{CEPCI}$ и предупреждение при выходе за $[A_{\min}, A_{\max}]$.
+   * В **Инспекторе потока** добавлена кнопка `f(T)` (генератор нелинейной кривой по формуле `H = f(T)` или `T = f(H)`), в **Инспекторе проекта** — переключатель `Аннуитет CAPEX` (`CRF Смита` / `HINT 2.2`).
+5. **Верификация Этапа 1:**
+   * `cargo test --offline --workspace`: **30/30 тестов PASS** (+7 новых тестов на таблицы Ghidra, аннуитет `FUN_0045a370` и парсер формул).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
+### Фаза D2 — Этап 2 (`feat/hint-parametric-exchangers`): параметрические теплообменники (`Dialog 138`), решатель 500 проходов и 7 правил `Run Status`
+1. **Параметрическая модель ТО и итеративный решатель (`crates/hint-core/src/hen.rs`, `model.rs`, `document.rs`, `loops.rs`):**
+   * Добавлены структуры `ExchangerSpecMode` (`UserEnthalpy`, `UserTemperatures`, `ExhaustCold`, `ExhaustHot`), `TempEndpointSpec` (`Calculated`, `StreamBoundary`, `UserValue(f64)`, `Pinch(usize)`, `LinkedExchanger(usize)`) и `ParametricExchangerSpec` + поля `spec`, `cost_spec`, `is_solved` на `HeatExchanger` (полная обратная совместимость).
+   * В `Stream` добавлена экстраполированная интерполяция `enthalpy_at_temp_extrapolated` / `temp_at_enthalpy_extrapolated` для точной диагностики выхода за границы потока.
+   * Реализован итеративный топологический решатель `HeatExchangerNetwork::solve_network()` (до 500 проходов + частичная развязка связанных концов по `FUN_00425870..930` + фазовые переходы + диагностика `INDETERMINATE_SPEC` при циклах или двойном Tick-Off).
+   * В `evaluate_with_pinches()` доведены до 100% паритета все **7 правил диагностики `Run Status` (`FUN_00456eb0`)**: добавлены `TEMP_OUT_OF_RANGE` (Правило #4), `OVERLAPPING_INTERVALS` (Правило #6 — сортировка ТО вдоль каждого потока/ветви) и `UTILITY_PINCH_CROSS` (Правило #2 — проверка переноса через все дополнительные и утилитные пинчи), а также расчёт стоимости с учётом `cost_spec` ($F_{M,\text{eff}}(A)$).
+2. **Tauri IPC и UI в стиле HINT `Dialog 138` (`src-tauri/src/lib.rs`, `ExchangerSpecModal.tsx`, `GridDiagramCanvas.tsx`, `InspectorPanel.tsx`, `App.tsx`):**
+   * `compute_analysis` автоматически прогоняет `solve_network(&util_pinch_temps)` и `evaluate_with_pinches` на каждом обновлении сети; добавлены IPC-команды `place_parametric_exchanger_cmd` и `preview_parametric_exchanger_cmd`.
+   * Создан модальный диалог **[ExchangerSpecModal.tsx](ui/src/components/modals/ExchangerSpecModal.tsx)**: выбор сторон, 4 быстрых пресета, все 4 режима спецификации, матрица 2×2 из 5 типов концов (вкл. прямой ввод температур числами, выбор пинча и связку `Как у ТО №…`), мгновенный живой предпросмотр `Q`, 4 температур, $\Delta T_{\text{LM}}$, площади, CAPEX/OPEX и ошибок `Run Status` до сохранения.
+   * Подключено к инструменту «Соединить ТО» и двойному клику по ТО на Grid Diagram, к Инспектору ТО и к меню `Теплообменники → Новый теплообменник (Dialog 138)…`.
+3. **Верификация Этапа 2:**
+   * `cargo test --offline --workspace`: **32/32 теста PASS** (+2 комплексных теста на все 4 режима, связку ТО, частичную развязку, циклический `INDETERMINATE_SPEC`, `TEMP_OUT_OF_RANGE` и `OVERLAPPING_INTERVALS`).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
+### Фаза D2 — Этап 3 (`feat/hint-ranged-splits`): интервальное 4-сегментное расщепление (`Dialogs 151/152`) и автоподгонка $T_{\text{mix}}$
+1. **Интервальная 4-сегментная модель сплита (`crates/hint-core/src/hen.rs`):**
+   * `StreamSplit` расширен обратно совместимыми полями `t_from`, `t_to_branches`, `t_mix`, `is_isothermal`, `parent_branch`.
+   * Реализованы конструкторы `StreamSplit::ranged` (`Dialog 151`), `StreamSplit::isothermal` (`Dialog 152`), энтальпийный расчёт температуры смешения `compute_t_mix` ($H_{\text{mix}} = H(T_{\text{from}}) + \sum f_i (H(T_{\text{to},i}) - H(T_{\text{from}}))$ — работает точно и на нелинейных кусочно-заданных потоках), расчёт нагрузок всех 4 сегментов (`upstream_duty`, `branch_duty`, `downstream_duty`) и вложенное деление ветви `subdivide_branch` (до 4 параллельных ветвей).
+   * Границы ветвей интегрированы в `solve_network()` (`StreamBoundary`, `ExhaustHot/Cold`) и `Run Status` Правило #4 (`TEMP_OUT_OF_RANGE`).
+   * Реализована команда `auto_calculate_split_temperatures()` (точный аналог HINT `WM_COMMAND 32859` → `FUN_0045f770`): автоподгонка $T_{\text{from}}$ по входным ТО, $T_{\text{to},i}$ по ТО на ветвях, пересчёт энтальпийной $T_{\text{mix}}$ и перерешение сети.
+2. **Tauri IPC и UI (`src-tauri/src/lib.rs`, `SplitStreamModal.tsx`, `GridDiagramCanvas.tsx`, `WorkstationModals.tsx`, `InspectorPanel.tsx`, `App.tsx`):**
+   * Добавлены IPC-команды `set_ranged_split_cmd` и `auto_calculate_split_temps_cmd`.
+   * Создан модальный диалог **[SplitStreamModal.tsx](ui/src/components/modals/SplitStreamModal.tsx)** в стиле `Dialogs 151/152`: ввод $T_{\text{from}}$ (с пресетами `От T_нач` / `От пинча`), синхронный ползунок и поля `% / m·cp / ΔH ветви`, независимые целевые температуры $T_{\text{кон}}$ для каждой ветви, добавление вложенных ветвей (до 4), живой расчёт $T_{\text{mix}}$ и кнопка **«Подогнать температуры по ТО»**.
+   * На **Grid Diagram** реализована интервальная отрисовка 4 сегментов (кликабельные входной и выходной участки магистрали `branch: null`, точка деления $T_{\text{from}}$, параллельные ветви с $T_{\text{to}}$, узел смешения $T_{\text{mix}}$ с двойным кликом для настройки).
+   * В окне **PDM Feasibility** добавлен двойной клик по именам потоков `H/C` и кнопка сплита, сразу открывающие `SplitStreamModal` на температуре пинча.
+3. **Верификация Этапа 3:**
+   * `cargo test --offline --workspace`: **33/33 теста PASS** (добавлен комплексный тест на нелинейный 4-сегментный сплит, сохранение энтальпии, вложенное подразделение, `auto_calculate_split_temperatures` и изотермический сплит).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
+### Фаза D2 — Этап 4 (`feat/parser-int-v22-full`): полное чтение и бинарный экспорт всех 8 секций `.int` v22
+1. **Кодировщик `Windows-1251` (`crates/hint-core/src/cp1251.rs`):**
+   * Добавлена функция `encode_cp1251(&str) -> Vec<u8>` с обратной таблицей маппинга для кириллицы (русский, украинский, белорусский), инженерных символов (`°`, `±`, `µ`, `×`, `–`, `—`) и заменой неподдерживаемых символов на `?` + unit-тест round-trip.
+2. **Полный парсер и бинарный сериализатор `.int` v22 (`crates/hint-core/src/legacy_int.rs`):**
+   * Переписан парсер в точном соответствии со структурой `CIntEnDoc::Serialize` из Ghidra (`docs/INT_FORMAT.md`): исправлен свап полей заголовка `0x8C = payback_years` и `0xA0 = interest_rate (%)`, реализовано полное чтение всех 8 секций (`Header 212 B`, `CCorriente` с переменным `n_hx × i32` + v22 `cost_spec`, `CCambiador` 328 B со всеми параметрическими флагами, `CCorrienteBifurcada` с 4-сегментным DAG `CNodo/CArista`, `LOGFONT 34 B`, `CServicios`, `CAreaIntegridad`, `CEscenario`).
+   * Реализован бинарный экспортёр `write_int_v22` / `save_int_file` и загрузчик полного рабочего пространства `parse_int_workspace` / `load_int_workspace` (с сохранением обратной совместимости `parse_int_bytes` / `load_int_file`).
+   * Подтверждён и задокументирован 445-байтный хвост `Выпарка БыкаBackup_of_IntEn1.int.int` (хвост старого резервного сохранения с записью `CCambiador`, где `Cost = 4600 + 920·0.928827^0.7 = 5473.6597`, совпадает с точностью `< 1e-3`).
+3. **Tauri IPC и UI (`src-tauri/src/lib.rs`, `tauriBridge.ts`, `App.tsx`):**
+   * `open_int_file` переведён на `load_int_workspace` (импортирует потоки, утилиты, сплиты, параметрические ТО и зоны целостности целиком); добавлена IPC-команда `export_int_file` и пункт меню **`Файл → Экспорт в HINT 2.2 (*.int)…`**.
+4. **Верификация Этапа 4:**
+   * `cargo test --offline --workspace`: **36/36 тестов PASS** (+3 новых теста: `round_trips_cyrillic_and_engineering_symbols`, `round_trips_full_8_section_int_v22_with_cyrillic_splits_exchangers_utilities_and_zones`, `int_v22_full_workspace_loader_and_round_trip_on_all_samples` на всех 9 реальных `.int`-файлах).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
+### Фаза D2 — Этап 5 (`feat/core-ua-simulation-and-sensitivity`): поверочная симуляция при фикс. $UA$ (`FUN_004265d0`) и сетевой анализ чувствительности (`CEscenario`)
+1. **Поверочный решатель при фиксированном $UA$ (`crates/hint-core/src/hen.rs`):**
+   * Реализована функция `simulate_exchanger_fixed_ua` — точный аналог HINT 2.2 `FUN_004265d0` (монотонная бисекция по нагрузке $Q$ до 2 000 итераций с точностью $< 10^{-6}$ K), расширенный на кусочно-нелинейные потоки, изотермические/фазовые стороны, доли ветвей сплитов и поправку $F_T$ для многокорпусных 1–2 аппаратов.
+   * Добавлены методы `design_ua_map()`, `default_calc_sequence()` (топологическая сортировка вдоль потоков с учётом разветвлений и узлов смешения $T_{\text{mix}}$) и `HeatExchangerNetwork::simulate_fixed_ua()` (внешняя сходимость до 200 проходов с демпфированием для рециклов, пересчётом температур ветвей/смешения и полной оценкой сети).
+2. **Сетевой анализ чувствительности (`crates/hint-core/src/sensitivity.rs`):**
+   * Добавлен генератор `SweepValues` (`Range { min, max, num_points: 2..150 }` и пользовательская таблица `Table(Vec<f64>)`) для обоих режимов анализа.
+   * Реализована функция `run_network_sensitivity` (паритет HINT `CEscenario`): заморозка проектных $UA_i$ (с опциональными `ua_overrides`), параметры `DtMin`, `StreamSupplyTemp`, `StreamMcp` и парные процентные режимы **`T/T %/%`** (`TempTempPct`) и **`T/mcp %/%`** (`TempMcpPct`), пользовательский порядок обхода ТО (`calc_sequence`), фиксация температур/нагрузок каждого ТО и детекция температурных пересечений на каждой точке скана.
+3. **Tauri IPC и UI (`src-tauri/src/lib.rs`, `hint.ts`, `tauriBridge.ts`, `EngineeringCharts.tsx`):**
+   * Добавлены IPC-команды `simulate_fixed_ua_cmd`, `run_sensitivity_sweep_cmd` и `run_network_sensitivity_cmd`.
+   * В `SensitivityView` добавлен переключатель режимов **«Целевые показатели»** / **«Поверочная симуляция сети (Фикс. UA)»**, выбор **«Диапазон (2..150)»** / **«Таблица значений»**, парные режимы `T/T %/%` и `T/m·cp %/%`, поле порядка обхода ТО, кнопка мгновенного **«Поверочного снимка (Фикс. UA)»** с таблицей по каждому аппарату, а также графики сетевых утилит/рекуперации и выходных температур выбранного ТО + `min ΔT`.
+4. **Верификация Этапа 5:**
+   * `cargo test --offline --workspace`: **38/38 тестов PASS** (+2 комплексных теста: точное воспроизведение 6-аппаратной MER-сети Линнхоффа со сплитами и 2-корпусного $F_T$ при проектном $UA$ + отклик на возмущение $T_s$, а также тест сетевой чувствительности по диапазону, таблице и парным режимам).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
+### Фаза D2 — Этап 6 (`feat/ui-hint-ux-polish` → релиз **`v0.3.0`**): полировка CAD UX, сборка `Hitori.exe` и релиз
+1. **Интерактивные инструменты Grid Diagram (`GridDiagramCanvas.tsx`):**
+   * Реализован **ручной выбор петель и путей `Shift + Клик`** по любым теплообменникам (рекуперативным, нагревателям, холодильникам) с чередованием знаков `+ΔQ / −ΔQ`, инверсией знаков `±`, автоматическим расчётом физических пределов сдвига и мгновенным применением из встроенной панели `LoopShiftBar`.
+   * Добавлены **контекстные меню ПКМ (`onContextMenu`)** для потоков (свойства, сплит `Dialog 151`, Мастер `h`, Мастер стоимости, удаление), теплообменников (спецификация `Dialog 138`, добавление в ручную петлю/путь, поверочный расчёт НПЗ, удаление) и утилит (свойства, удаление).
+2. **Форматирование диаграмм и конструктор графиков (`GridFormatAndPlotsModals.tsx`):**
+   * Создан диалог **`Grid Format`** (`Вид → Формат сеточной диаграммы…` и кнопка на панели сетки): настройка размера шрифта (`8..14 px`), шага потоков (`38..74 px`), зазора ветвей сплита, 3 пресета (`Компактный`, `Стандарт HINT`, `Презентация`) и переключатели видимости 4 температур ТО, табличек `Q`, линий пинча/УТП, `m·cp` и остатков нагрузок (с сохранением в `localStorage`).
+   * Создан конструктор произвольных графиков **`More Plots`** (`Диаграммы → More Plots…`): выбор источника данных (`Потоки`, `Установленные ТО`, `Свип ΔT_min`, `Тепловой каскад`), осей `X` и до 3 серий `Y1/Y2/Y3`, сортировка по `X` и экспорт в **SVG / CSV**.
+3. **Автосохранение, печать и релизная упаковка (`App.tsx`, `index.css`, `Cargo.toml`, `tauri.conf.json`, `package.json`):**
+   * Реализован настраиваемый таймер **`Autosave`** (`Выкл / 1 / 2 / 5 мин`) в `localStorage` с индикатором времени в Status Bar и баннером восстановления черновика при повторном запуске.
+   * Добавлена чистая инженерная вёрстка печати **`@media print`** и команда **`Файл → Печать…` (`Ctrl+P`)**.
+   * Версия проекта синхронизирована до **`0.3.0`**, пересобран автономный бинарник **`Hitori.exe`**, синхронизирована вся документация (`MASTER_PROJECT_DOC.md`, `FEATURE_MAP.md`, `README.md`, `DEVLOG.md`), ветка `dev` слита в `main` и оформлен релиз **`v0.3.0`**.
+4. **Итоговая верификация `v0.3.0`:**
+   * `cargo test --offline --workspace`: **38/38 тестов PASS**.
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+   * Автономный `Hitori.exe` (`--release --features custom-protocol`) собран и обновлён в корне проекта.
+
+### Итог Фазы D2 (`v0.3.0`) и дальнейшие горизонты
+* [x] **Этап 1 (`feat/core-exact-costs-and-formulas`):** точные таблицы стоимости HINT 2.2 (22/33/6), аннуитет `StandardCrf`/`HintLegacy`, формулы `H(T)/T(H)`.
+* [x] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
+* [x] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
+* [x] **Этап 4 (`feat/parser-int-v22-full`):** полное чтение и запись всех 8 секций `.int` v22 + Golden/round-trip тесты.
+* [x] **Этап 5 (`feat/core-ua-simulation-and-sensitivity`):** поверочная симуляция при фиксированном $UA$ (`FUN_004265d0`) + сетевой анализ чувствительности.
+* [x] **Этап 6 (`feat/ui-hint-ux-polish` → `v0.3.0`):** `Shift+Click` петли/пути, контекстные меню, `Format`, `More Plots`, `Autosave`, печать, сборка `Hitori.exe` и релиз `v0.3.0`.
 * [ ] *(Отложено)* Фаза E: `crates/hint-ai` — ИИ-ассистент через tool-calling к `hint-core`.

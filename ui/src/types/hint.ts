@@ -1,4 +1,6 @@
 export type TemperatureScale = "Celsius" | "Kelvin";
+export type AnnualizationMode = "StandardCrf" | "HintLegacy";
+export type FormulaMode = "EnthalpyOfTemp" | "TempOfEnthalpy";
 export type StreamKind = "Hot" | "Cold";
 export type UtilityKind = "Hot" | "Cold";
 export type ExchangerKind = "Recuperative" | "Heater" | "Cooler" | "Invalid";
@@ -27,6 +29,22 @@ export interface CostCorrelation {
   a: number;
   b: number;
   c: number;
+}
+
+export interface CostCorrelationSpec {
+  hx_type_index: number;
+  material_index: number;
+  pressure_index: number;
+  cepci: number;
+}
+
+export interface CostCorrelationEstimate {
+  correlation: CostCorrelation;
+  fm_base: number;
+  fm_effective: number;
+  fp: number;
+  cepci_ratio: number;
+  area_warning: string | null;
 }
 
 export interface PhysicalProperties {
@@ -89,6 +107,8 @@ export interface Stream {
   physical_props?: PhysicalProperties;
   htc_correlation_id?: number | null;
   integrity_area_id?: number | null;
+  enthalpy_formula?: string | null;
+  cost_spec?: CostCorrelationSpec | null;
 }
 
 export interface Project {
@@ -134,6 +154,11 @@ export interface Utility {
 export interface StreamSplit {
   stream_id: number;
   fractions: number[];
+  t_from?: number | null;
+  t_to_branches?: number[];
+  t_mix?: number | null;
+  is_isothermal?: boolean;
+  parent_branch?: number | null;
 }
 
 export type ExchangerSide =
@@ -145,6 +170,54 @@ export type ExchangerSpec =
   | { HotOutletTemp: number }
   | { ColdOutletTemp: number }
   | "TickOff";
+
+export type ExchangerSpecMode =
+  | "UserEnthalpy"
+  | "UserTemperatures"
+  | "ExhaustCold"
+  | "ExhaustHot";
+
+export type TempEndpointSpec =
+  | "Calculated"
+  | "StreamBoundary"
+  | { UserValue: number }
+  | { Pinch: number }
+  | { LinkedExchanger: number };
+
+export interface ParametricExchangerSpec {
+  mode: ExchangerSpecMode;
+  user_duty: number;
+  t_hot_in: TempEndpointSpec;
+  t_hot_out: TempEndpointSpec;
+  t_cold_in: TempEndpointSpec;
+  t_cold_out: TempEndpointSpec;
+}
+
+export interface PlaceParametricExchangerRequest {
+  exchanger_id: number | null;
+  name: string;
+  hot: ExchangerSide;
+  cold: ExchangerSide;
+  spec: ParametricExchangerSpec;
+  shells: number;
+}
+
+export interface ParametricPreviewResult {
+  is_solved: boolean;
+  duty: number;
+  t_hot_in: number;
+  t_hot_out: number;
+  t_cold_in: number;
+  t_cold_out: number;
+  dt_hot_end: number;
+  dt_cold_end: number;
+  dt_lm: number | null;
+  ft_factor: number | null;
+  area: number | null;
+  capital_cost: number;
+  operating_cost: number;
+  issues: HenIssue[];
+}
 
 export interface HeatExchanger {
   id: number;
@@ -158,6 +231,9 @@ export interface HeatExchanger {
   t_cold_out: number;
   shells: number;
   cost_override: CostCorrelation | null;
+  spec?: ParametricExchangerSpec | null;
+  cost_spec?: CostCorrelationSpec | null;
+  is_solved?: boolean;
 }
 
 export interface AnalysisSettings {
@@ -165,6 +241,7 @@ export interface AnalysisSettings {
   x_p: number;
   max_shell_area: number;
   split_capex_above_below: boolean;
+  annualization_mode?: AnnualizationMode;
   t_ambient_k: number;
   existing_area_m2: number | null;
   existing_hot_utility_kw: number | null;
@@ -657,14 +734,15 @@ export interface CostCatalogResponse {
   cepci_base: number;
   equipment: {
     id: string;
+    hint_index: number | null;
     name_en: string;
     name_ru: string;
     area_min_m2: number;
     area_max_m2: number;
     base_cost: CostCorrelation;
   }[];
-  materials: { id: string; name_en: string; name_ru: string; factor: number }[];
-  pressures: { id: string; label: string; factor: number }[];
+  materials: { id: string; hint_index: number | null; name_en: string; name_ru: string; factor: number }[];
+  pressures: { id: string; hint_index: number | null; label: string; factor: number }[];
   lang_fluids: LangFactorBreakdown;
   lang_fluids_solids: LangFactorBreakdown;
   lang_solids: LangFactorBreakdown;
@@ -707,10 +785,89 @@ export interface RetrofitAnalysisResult {
   }[];
 }
 
+export type SweepValues =
+  | { Range: { min: number; max: number; num_points: number } }
+  | { Table: number[] };
+
 export type SensitivityParameter =
   | { StreamSupplyTemp: { stream_id: number } }
   | { StreamMcp: { stream_id: number } }
   | "DtMin";
+
+export type NetworkSensitivityParameter =
+  | { StreamSupplyTemp: { stream_id: number } }
+  | { StreamMcp: { stream_id: number } }
+  | "DtMin"
+  | { TempTempPct: { stream_id_1: number; stream_id_2: number } }
+  | { TempMcpPct: { temp_stream_id: number; mcp_stream_id: number } };
+
+export interface FixedUaExchangerResult {
+  id: number;
+  name: string;
+  ua_kw_per_k: number;
+  duty: number;
+  t_hot_in: number;
+  t_hot_out: number;
+  t_cold_in: number;
+  t_cold_out: number;
+  lmtd: number;
+  ft_factor: number;
+  min_approach: number;
+  iterations: number;
+  converged: boolean;
+}
+
+export interface FixedUaSimulationResult {
+  exchangers: FixedUaExchangerResult[];
+  calc_sequence: number[];
+  outer_iterations: number;
+  converged: boolean;
+  max_temp_residual: number;
+  total_recuperated_duty: number;
+  total_hot_utility: number;
+  total_cold_utility: number;
+  min_approach_k: number;
+  has_crossover: boolean;
+  evaluation: NetworkEvaluation;
+}
+
+export interface NetworkSensitivityExchangerSnapshot {
+  exchanger_id: number;
+  name: string;
+  duty: number;
+  t_hot_in: number;
+  t_hot_out: number;
+  t_cold_in: number;
+  t_cold_out: number;
+  min_approach: number;
+}
+
+export interface NetworkSensitivityPoint {
+  param_value: number;
+  q_hot_target: number;
+  q_cold_target: number;
+  q_hot_network: number;
+  q_cold_network: number;
+  q_recuperated: number;
+  min_approach_k: number;
+  has_crossover: boolean;
+  converged: boolean;
+  total_annual_cost: number;
+  exchangers: NetworkSensitivityExchangerSnapshot[];
+}
+
+export interface NetworkSensitivityResult {
+  parameter: NetworkSensitivityParameter;
+  label: string;
+  x_unit: string;
+  base_value: number;
+  calc_sequence: number[];
+  points: NetworkSensitivityPoint[];
+  elasticity_qh_net: number;
+  elasticity_qc_net: number;
+  elasticity_q_recup: number;
+  elasticity_tac: number;
+}
 
 export interface SensitivityPoint {
   param_value: number;

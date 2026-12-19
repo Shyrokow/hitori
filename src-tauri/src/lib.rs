@@ -2,29 +2,34 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use hint_core::cost_catalog::{
-    equipment_catalog, estimate_cost_correlation, lang_factor_breakdown, material_catalog,
-    pressure_catalog, EquipmentTypeEntry, LangFactorBreakdown, LangProcessType,
-    MaterialFactorEntry, PressureFactorEntry, CEPCI_1999_BASE,
+    equipment_catalog, estimate_cost_correlation_detailed, lang_factor_breakdown,
+    material_catalog, pressure_catalog, CostCorrelationEstimate, EquipmentTypeEntry,
+    LangFactorBreakdown, LangProcessType, MaterialFactorEntry, PressureFactorEntry,
+    CEPCI_1999_BASE,
 };
 use hint_core::document::{AnalysisSettings, WorkspaceDocument};
 use hint_core::exergy::{analyze_exergy, ExergyAnalysisResult};
+use hint_core::expr::{sample_stream_formula, FormulaMode};
 use hint_core::feasibility::{analyze_feasibility, FeasibilityReport};
 use hint_core::hen::{
-    DfpExchangerSegment, ExchangerProfilePoint, ExchangerSide, ExchangerSpec, HeatExchanger,
-    NetworkEvaluation, RemainingProblemResult, StreamSplit, Utility,
+    DfpExchangerSegment, ExchangerProfilePoint, ExchangerSide, ExchangerSpec,
+    FixedUaSimulationResult, HeatExchanger, HenIssue, NetworkEvaluation, ParametricExchangerSpec,
+    RemainingProblemResult, StreamSplit, Utility,
 };
-use hint_core::legacy_int::load_int_file;
+use hint_core::legacy_int::{load_int_workspace, save_int_file};
 use hint_core::loops::{
     analyze_shift_cost, apply_shift, build_disturbances_matrix, build_maximum_tree, build_nam,
     find_loops, find_paths, DisturbancesMatrix, HeatLoadLoop, HeatLoadPath, MaximumTree,
     NodeAdjacencyMatrix, ShiftCostPoint, ShiftStep,
 };
-use hint_core::model::{CostCorrelation, PhysicalProperties, Stream};
+use hint_core::model::{PhysicalProperties, Stream, StreamKind, TempEnthalpyPoint};
 use hint_core::pinch::{analyze_pinch, PinchResult};
 use hint_core::report::{generate_html_report, generate_markdown_report, ReportSections};
 use hint_core::retrofit::{analyze_retrofit, RetrofitAnalysisResult};
 use hint_core::sensitivity::{
-    analyze_plus_minus, run_sensitivity, PlusMinusHint, SensitivityParameter, SensitivityResult,
+    analyze_plus_minus, run_network_sensitivity, run_sensitivity, run_sensitivity_with_sweep,
+    NetworkSensitivityParameter, NetworkSensitivityResult, PlusMinusHint, SensitivityParameter,
+    SensitivityResult, SweepValues,
 };
 use hint_core::targeting::{
     compute_area_and_shell_target, evaluate_targets_with_settings, optimize_dt_min_with_settings,
@@ -94,6 +99,34 @@ pub struct PlaceExchangerRequest {
     pub shells: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaceParametricExchangerRequest {
+    pub exchanger_id: Option<usize>,
+    pub name: String,
+    pub hot: ExchangerSide,
+    pub cold: ExchangerSide,
+    pub spec: ParametricExchangerSpec,
+    pub shells: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParametricPreviewResult {
+    pub is_solved: bool,
+    pub duty: f64,
+    pub t_hot_in: f64,
+    pub t_hot_out: f64,
+    pub t_cold_in: f64,
+    pub t_cold_out: f64,
+    pub dt_hot_end: f64,
+    pub dt_cold_end: f64,
+    pub dt_lm: Option<f64>,
+    pub ft_factor: Option<f64>,
+    pub area: Option<f64>,
+    pub capital_cost: f64,
+    pub operating_cost: f64,
+    pub issues: Vec<HenIssue>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CostCatalogResponse {
     pub cepci_base: f64,
@@ -111,7 +144,7 @@ pub struct GeneratedReport {
     pub markdown: String,
 }
 
-fn compute_analysis(document: WorkspaceDocument) -> WorkspaceAnalysis {
+fn compute_analysis(mut document: WorkspaceDocument) -> WorkspaceAnalysis {
     let active_streams = document.active_streams();
     let pinch = analyze_pinch(&active_streams, document.project.dt_min);
     let targets = evaluate_targets_with_settings(
@@ -130,10 +163,22 @@ fn compute_analysis(document: WorkspaceDocument) -> WorkspaceAnalysis {
         None,
     );
     let utility_placement = fit_utilities_to_gcc(&pinch, &document.utilities);
+    let util_pinch_temps: Vec<f64> = utility_placement
+        .utility_pinches
+        .iter()
+        .map(|u| u.t_shifted)
+        .collect();
     let feasibility = analyze_feasibility(&active_streams, &pinch);
 
-    let hen = document.to_hen();
-    let mut hen_eval = hen.evaluate(&document.cost_model);
+    let mut hen = document.to_hen();
+    let _solver_issues = hen.solve_network(&util_pinch_temps);
+    document.exchangers = hen.exchangers.clone();
+
+    let mut hen_eval = hen.evaluate_with_pinches(
+        &document.cost_model,
+        document.settings.annualization_mode,
+        &util_pinch_temps,
+    );
     let area_warnings = hen.check_integrity_area_warnings(&document.integrity_areas);
     hen_eval.issues.extend(area_warnings);
 
@@ -227,13 +272,13 @@ fn list_sample_int_files() -> Vec<SampleFileInfo> {
 #[tauri::command]
 fn open_int_file(path: String) -> Result<WorkspaceAnalysis, String> {
     let p = Path::new(&path);
-    let project = load_int_file(p).map_err(|e| e.to_string())?;
-    let title = p
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Импортированный проект".to_string());
-    let doc = WorkspaceDocument::from_project(title, project);
+    let doc = load_int_workspace(p).map_err(|e| e.to_string())?;
     Ok(compute_analysis(doc))
+}
+
+#[tauri::command]
+fn export_int_file(path: String, document: WorkspaceDocument) -> Result<(), String> {
+    save_int_file(&document, path)
 }
 
 #[tauri::command]
@@ -333,6 +378,131 @@ fn place_exchanger_cmd(
 }
 
 #[tauri::command]
+fn place_parametric_exchanger_cmd(
+    mut document: WorkspaceDocument,
+    req: PlaceParametricExchangerRequest,
+) -> Result<WorkspaceAnalysis, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_pinch_temps: Vec<f64> = fit_utilities_to_gcc(&pinch, &document.utilities)
+        .utility_pinches
+        .into_iter()
+        .map(|u| u.t_shifted)
+        .collect();
+
+    let mut hen = document.to_hen();
+    if let Some(target_id) = req.exchanger_id {
+        if let Some(slot) = hen.exchangers.iter_mut().find(|e| e.id == target_id) {
+            slot.name = req.name;
+            slot.hot = req.hot;
+            slot.cold = req.cold;
+            slot.spec = Some(req.spec);
+            slot.shells = req.shells;
+            slot.is_solved = false;
+        } else {
+            return Err(format!("Теплообменник #{target_id} не найден"));
+        }
+        let _ = hen.solve_network(&util_pinch_temps);
+    } else {
+        let _ = hen.add_parametric_exchanger(
+            req.name,
+            req.hot,
+            req.cold,
+            req.spec,
+            req.shells,
+            &util_pinch_temps,
+        )?;
+    }
+    document.sync_from_hen(&hen);
+    Ok(compute_analysis(document))
+}
+
+#[tauri::command]
+fn preview_parametric_exchanger_cmd(
+    document: WorkspaceDocument,
+    req: PlaceParametricExchangerRequest,
+) -> Result<ParametricPreviewResult, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_pinch_temps: Vec<f64> = fit_utilities_to_gcc(&pinch, &document.utilities)
+        .utility_pinches
+        .into_iter()
+        .map(|u| u.t_shifted)
+        .collect();
+
+    let mut hen = document.to_hen();
+    let target_id = if let Some(eid) = req.exchanger_id {
+        if let Some(slot) = hen.exchangers.iter_mut().find(|e| e.id == eid) {
+            slot.name = req.name;
+            slot.hot = req.hot;
+            slot.cold = req.cold;
+            slot.spec = Some(req.spec);
+            slot.shells = req.shells;
+            slot.is_solved = false;
+        } else {
+            return Err(format!("Теплообменник #{eid} не найден"));
+        }
+        let _ = hen.solve_network(&util_pinch_temps);
+        eid
+    } else {
+        let (new_id, _) = hen.add_parametric_exchanger(
+            req.name,
+            req.hot,
+            req.cold,
+            req.spec,
+            req.shells,
+            &util_pinch_temps,
+        )?;
+        new_id
+    };
+
+    let eval = hen.evaluate_with_pinches(
+        &document.cost_model,
+        document.settings.annualization_mode,
+        &util_pinch_temps,
+    );
+    let hx = hen
+        .exchangers
+        .iter()
+        .find(|e| e.id == target_id)
+        .ok_or("Preview exchanger missing")?;
+    let res = eval
+        .exchangers
+        .iter()
+        .find(|r| r.exchanger_id == target_id)
+        .ok_or("Preview exchanger result missing")?;
+
+    // Include any global issues touching this exchanger (e.g. OVERLAPPING_INTERVALS)
+    let mut combined_issues = res.issues.clone();
+    for iss in &eval.issues {
+        if iss.exchanger_id == Some(target_id)
+            && !combined_issues
+                .iter()
+                .any(|x| x.code == iss.code && x.message == iss.message)
+        {
+            combined_issues.push(iss.clone());
+        }
+    }
+
+    Ok(ParametricPreviewResult {
+        is_solved: hx.is_solved,
+        duty: hx.duty,
+        t_hot_in: hx.t_hot_in,
+        t_hot_out: hx.t_hot_out,
+        t_cold_in: hx.t_cold_in,
+        t_cold_out: hx.t_cold_out,
+        dt_hot_end: res.dt_hot_end,
+        dt_cold_end: res.dt_cold_end,
+        dt_lm: res.dt_lm,
+        ft_factor: res.ft_factor,
+        area: res.area,
+        capital_cost: res.capital_cost,
+        operating_cost: res.operating_cost,
+        issues: combined_issues,
+    })
+}
+
+#[tauri::command]
 fn update_exchanger_cmd(
     mut document: WorkspaceDocument,
     exchanger: HeatExchanger,
@@ -373,6 +543,60 @@ fn set_stream_split_cmd(
         let split = StreamSplit::new(stream_id, fractions)?;
         hen.set_split(split)?;
     }
+    document.sync_from_hen(&hen);
+    Ok(compute_analysis(document))
+}
+
+#[tauri::command]
+fn set_ranged_split_cmd(
+    mut document: WorkspaceDocument,
+    stream_id: usize,
+    split: Option<StreamSplit>,
+) -> Result<WorkspaceAnalysis, String> {
+    let mut hen = document.to_hen();
+    match split {
+        None => {
+            hen.remove_split(stream_id);
+        }
+        Some(sp) => {
+            let stream = hen
+                .find_stream(stream_id)
+                .cloned()
+                .ok_or_else(|| format!("Поток S{stream_id} не найден"))?;
+            let validated = if stream.is_phase_change || sp.is_isothermal {
+                StreamSplit::isothermal(&stream, sp.fractions)?
+            } else if sp.is_ranged() {
+                let t_from = sp.t_from.unwrap_or_else(|| stream.t_supply());
+                let t_to = if sp.t_to_branches.len() == sp.fractions.len() {
+                    sp.t_to_branches
+                } else {
+                    vec![stream.t_target(); sp.fractions.len()]
+                };
+                StreamSplit::ranged(&stream, sp.fractions, t_from, t_to)?
+            } else {
+                StreamSplit::new(stream_id, sp.fractions)?
+            };
+            hen.set_split(validated)?;
+        }
+    }
+    document.sync_from_hen(&hen);
+    Ok(compute_analysis(document))
+}
+
+#[tauri::command]
+fn auto_calculate_split_temps_cmd(
+    mut document: WorkspaceDocument,
+    stream_id: usize,
+) -> Result<WorkspaceAnalysis, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_pinch_temps: Vec<f64> = fit_utilities_to_gcc(&pinch, &document.utilities)
+        .utility_pinches
+        .into_iter()
+        .map(|u| u.t_shifted)
+        .collect();
+    let mut hen = document.to_hen();
+    let _ = hen.auto_calculate_split_temperatures(stream_id, &util_pinch_temps)?;
     document.sync_from_hen(&hen);
     Ok(compute_analysis(document))
 }
@@ -444,15 +668,46 @@ fn estimate_cost_correlation_cmd(
     material_id: String,
     pressure_id: String,
     cepci_current: f64,
-) -> Result<CostCorrelation, String> {
-    estimate_cost_correlation(&equipment_id, &material_id, &pressure_id, cepci_current)
+    area_m2: Option<f64>,
+) -> Result<CostCorrelationEstimate, String> {
+    estimate_cost_correlation_detailed(
+        &equipment_id,
+        &material_id,
+        &pressure_id,
+        cepci_current,
+        area_m2,
+    )
+}
+
+#[tauri::command]
+fn evaluate_enthalpy_formula_cmd(
+    formula: String,
+    mode: FormulaMode,
+    t_supply: f64,
+    t_target: f64,
+    h_total: f64,
+    num_segments: usize,
+    kind: StreamKind,
+) -> Result<Vec<TempEnthalpyPoint>, String> {
+    sample_stream_formula(
+        &formula,
+        mode,
+        t_supply,
+        t_target,
+        h_total,
+        num_segments,
+        kind,
+    )
 }
 
 #[tauri::command]
 fn analyze_retrofit_cmd(document: WorkspaceDocument) -> RetrofitAnalysisResult {
     let active_streams = document.active_streams();
     let hen = document.to_hen();
-    let hen_eval = hen.evaluate(&document.cost_model);
+    let hen_eval = hen.evaluate_with_mode(
+        &document.cost_model,
+        document.settings.annualization_mode,
+    );
     analyze_retrofit(
         &active_streams,
         &document.cost_model,
@@ -480,6 +735,81 @@ fn run_sensitivity_cmd(
         min_val,
         max_val,
         num_points,
+    )
+}
+
+#[tauri::command]
+fn run_sensitivity_sweep_cmd(
+    document: WorkspaceDocument,
+    parameter: SensitivityParameter,
+    sweep: SweepValues,
+) -> Result<SensitivityResult, String> {
+    let active_streams = document.active_streams();
+    run_sensitivity_with_sweep(
+        &active_streams,
+        document.project.dt_min,
+        &document.cost_model,
+        &document.settings,
+        parameter,
+        &sweep,
+    )
+}
+
+#[tauri::command]
+fn simulate_fixed_ua_cmd(
+    document: WorkspaceDocument,
+    ua_overrides: HashMap<usize, f64>,
+    calc_sequence: Option<Vec<usize>>,
+) -> Result<FixedUaSimulationResult, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_placement =
+        fit_utilities_to_gcc(&pinch, &document.utilities);
+    let util_pinch_temps: Vec<f64> = util_placement
+        .utility_pinches
+        .iter()
+        .map(|p| p.t_shifted)
+        .collect();
+    let mut hen = document.to_hen();
+    let _ = hen.solve_network(&util_pinch_temps);
+    let (_sim_hen, res) = hen.simulate_fixed_ua(
+        &document.cost_model,
+        document.settings.annualization_mode,
+        &util_pinch_temps,
+        &ua_overrides,
+        calc_sequence.as_deref(),
+    )?;
+    Ok(res)
+}
+
+#[tauri::command]
+fn run_network_sensitivity_cmd(
+    document: WorkspaceDocument,
+    parameter: NetworkSensitivityParameter,
+    sweep: SweepValues,
+    ua_overrides: HashMap<usize, f64>,
+    calc_sequence: Option<Vec<usize>>,
+) -> Result<NetworkSensitivityResult, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_placement =
+        fit_utilities_to_gcc(&pinch, &document.utilities);
+    let util_pinch_temps: Vec<f64> = util_placement
+        .utility_pinches
+        .iter()
+        .map(|p| p.t_shifted)
+        .collect();
+    let mut hen = document.to_hen();
+    let _ = hen.solve_network(&util_pinch_temps);
+    run_network_sensitivity(
+        &hen,
+        &document.cost_model,
+        &document.settings,
+        &util_pinch_temps,
+        parameter,
+        &sweep,
+        &ua_overrides,
+        calc_sequence.as_deref(),
     )
 }
 
@@ -538,6 +868,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_sample_int_files,
             open_int_file,
+            export_int_file,
             open_json_file,
             save_json_file,
             save_text_file,
@@ -545,17 +876,25 @@ pub fn run() {
             analyze_workspace,
             sweep_dt_min_cmd,
             place_exchanger_cmd,
+            place_parametric_exchanger_cmd,
+            preview_parametric_exchanger_cmd,
             update_exchanger_cmd,
             remove_exchanger_cmd,
             set_stream_split_cmd,
+            set_ranged_split_cmd,
+            auto_calculate_split_temps_cmd,
             apply_loop_path_shift_cmd,
             analyze_shift_cost_cmd,
             estimate_htc_cmd,
             verify_exchanger_thermal_cmd,
             get_cost_catalog_cmd,
             estimate_cost_correlation_cmd,
+            evaluate_enthalpy_formula_cmd,
             analyze_retrofit_cmd,
             run_sensitivity_cmd,
+            run_sensitivity_sweep_cmd,
+            simulate_fixed_ua_cmd,
+            run_network_sensitivity_cmd,
             evaluate_furnace_cmd,
             generate_report_cmd,
         ])

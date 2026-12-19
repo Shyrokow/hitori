@@ -10,7 +10,19 @@ use crate::hen::{HeatExchanger, HeatExchangerNetwork, StreamSplit, Utility};
 use crate::model::{IntegrityArea, Project};
 use crate::targeting::CostModel;
 
-/// Configuration for 1-2 shell-and-tube targeting, exergy ambient temperature, and retrofit analysis.
+/// Capital cost annualization formula mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AnnualizationMode {
+    /// Standard textbook Capital Recovery Factor (Smith 2000, eq. 4.52):
+    /// `AF = i·(1+i)^N / ((1+i)^N - 1)`.
+    #[default]
+    StandardCrf,
+    /// Exact HINT 2.2 `FUN_0045a370` compatibility mode:
+    /// financed capital `C_tot = Lang · Σ_{k=0..⌈N⌉-1} (C_cap / N) · (1+i)^k`, annualized `C_tot / N`.
+    HintLegacy,
+}
+
+/// Configuration for 1-2 shell-and-tube targeting, exergy ambient temperature, annualization, and retrofit analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnalysisSettings {
@@ -22,6 +34,8 @@ pub struct AnalysisSettings {
     pub max_shell_area: f64,
     /// Evaluate capital cost target separately Above and Below Pinch (`PinchTech p. 21`) vs unified (`Smith 4.37`).
     pub split_capex_above_below: bool,
+    /// Capital annualization formula (`StandardCrf` default vs exact `HintLegacy`).
+    pub annualization_mode: AnnualizationMode,
     /// Ambient temperature `T_0` in Kelvin for Exergy analysis (default `298.15 K` = 25°C).
     pub t_ambient_k: f64,
     /// Optional existing plant heat transfer area (`m²`) for Retrofit targeting (α efficiency).
@@ -37,6 +51,7 @@ impl Default for AnalysisSettings {
             x_p: 0.9,
             max_shell_area: 500.0,
             split_capex_above_below: false,
+            annualization_mode: AnnualizationMode::StandardCrf,
             t_ambient_k: 298.15,
             existing_area_m2: None,
             existing_hot_utility_kw: None,
@@ -179,21 +194,7 @@ impl WorkspaceDocument {
             let _ = hen.set_split(sp.clone());
         }
         for hx in &self.exchangers {
-            let _ = hen.add_exchanger_explicit(
-                hx.name.clone(),
-                hx.hot,
-                hx.cold,
-                hx.duty,
-                hx.t_hot_in,
-                hx.t_hot_out,
-                hx.t_cold_in,
-                hx.t_cold_out,
-                hx.shells,
-            );
-            if let Some(last) = hen.exchangers.last_mut() {
-                last.id = hx.id;
-                last.cost_override = hx.cost_override;
-            }
+            hen.load_exchanger_raw(hx.clone());
         }
         hen
     }
