@@ -65,6 +65,10 @@ export async function saveTextFile(path: string, content: string): Promise<void>
   return invoke("save_text_file", { path, content });
 }
 
+export async function saveBinaryFile(path: string, bytes: Uint8Array): Promise<void> {
+  return invoke("save_binary_file", { path, bytes: Array.from(bytes) });
+}
+
 export async function newEmptyWorkspace(
   req?: NewEmptyWorkspaceRequest
 ): Promise<WorkspaceAnalysis> {
@@ -366,6 +370,34 @@ export async function saveExportedText(
     return true;
   }
   const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = defaultName;
+  a.click();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+export async function saveExportedBinary(
+  defaultName: string,
+  filterName: string,
+  ext: string,
+  mimeType: string,
+  bytes: Uint8Array
+): Promise<boolean> {
+  if (isTauriRuntime()) {
+    const path = await save({
+      defaultPath: defaultName,
+      filters: [{ name: filterName, extensions: [ext] }],
+    });
+    if (!path) return false;
+    await saveBinaryFile(path, bytes);
+    return true;
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

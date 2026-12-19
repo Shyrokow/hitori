@@ -297,6 +297,11 @@ fn save_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(path, content).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn save_binary_file(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct NewEmptyWorkspaceRequest {
     title: String,
@@ -928,6 +933,7 @@ pub fn run() {
             open_json_file,
             save_json_file,
             save_text_file,
+            save_binary_file,
             new_empty_workspace,
             new_demo_workspace,
             analyze_workspace,
