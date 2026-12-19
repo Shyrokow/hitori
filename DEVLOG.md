@@ -381,7 +381,7 @@
 
 ---
 
-### Редизайн интерфейса Modern AI-Studio (`feat/ui-modern-studio-redesign`, `2026-12-19`)
+### Фаза D4 — Релиз `v0.5.1` (`feat/ui-modern-studio-redesign`, `2026-12-19`): редизайн интерфейса Modern AI-Studio
 Проведён масштабный редизайн десктопной рабочей станции `ui/` (3 визуальные концепции в **Google Stitch**, утверждён гибрид **Canvas-First Studio** + **Luminous Technical Paper**) с полным сохранением Single Source of Truth (`crates/*`, `src-tauri/src/*`, `types/hint.ts`, `tauriBridge.ts`, `svgExport.ts` и `package.json` не затронуты):
 
 1. **Отдельный стартовый экран (`Solo Launch Screen`) и максимизированное окно запуска (`App.tsx`, `src-tauri/tauri.conf.json`):**

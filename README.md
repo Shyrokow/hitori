@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>Релиз:</b> <a href="https://github.com/Shyrokow/hitori/releases/tag/v0.5.0"><code>v0.5.0</code></a> ·
+  <b>Релиз:</b> <a href="https://github.com/Shyrokow/hitori/releases/tag/v0.5.1"><code>v0.5.1</code></a> ·
   <b>Стек:</b> Rust 2024 · Tauri v2 · React 19 · TypeScript · Tailwind v4 ·
   <b>Тесты:</b> 44/44 PASS · 0 Clippy warnings ·
   <b>Лицензия:</b> MIT
@@ -20,13 +20,13 @@
 
 ## Скачать готовую сборку (Windows 64-bit)
 
-Готовые автономные бинарники доступны в разделе **[GitHub Releases (`v0.5.0`)](https://github.com/Shyrokow/hitori/releases)**:
+Готовые автономные бинарники доступны в разделе **[GitHub Releases (`v0.5.1`)](https://github.com/Shyrokow/hitori/releases)**:
 * **`Hitori.exe`** (`6.22 МБ`) — основная десктопная рабочая станция (запуск двойным кликом, без ActiveX/`.ocx`, без прав администратора и без dev-сервера).
 * **`hitori-mcp.exe`** (`1.21 МБ`) — опциональный локальный MCP-сервер (20 инструментов) для работы с проектами Hitori из **Gemini CLI**, **Claude Desktop**, **Cursor** или **Antigravity** по вашей подписке.
 
 ---
 
-## Что умеет Hitori (`v0.5.0`)
+## Что умеет Hitori (`v0.5.1`)
 
 ### 1. 100% паритет с HINT 2.2 (Ghidra 12.2) + расширенная теория пинч-анализа
 * **Термодинамическое целеуказание:** алгоритм табличной задачи (**PTA**), индивидуальные вклады $\Delta T_i$, тепловой каскад, Составные кривые (**СК**), Большая составная кривая (**БСК / GCC**) с **карманами рекуперации**, детектор **пороговых задач**, множественные уровни утилит, автоподгонка утилит к БСК, **утилитные пинчи** и расчёт печи (Смит §5.6).
@@ -55,8 +55,8 @@
 
 | Документ | Назначение |
 | :--- | :--- |
-| **[docs/MASTER_PROJECT_DOC.md](docs/MASTER_PROJECT_DOC.md)** | **Мастер-документ всего проекта `Hitori` (`v0.5.0`):** единая точка входа, паспорт, архитектура, сводка науки и Ghidra, матрица готовности `HINT 2.2 vs Hitori v0.5.0`, дорожная карта и перспективы `v0.6+` |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Архитектура `Hitori` (`v0.5.0`):** 4 крейта (`hint-core`, `hint-ai`, `hint-mcp`, `src-tauri`), 38 IPC-команд (`spawn_blocking`), code-splitting UI и покрытие всех подсистем |
+| **[docs/MASTER_PROJECT_DOC.md](docs/MASTER_PROJECT_DOC.md)** | **Мастер-документ всего проекта `Hitori` (`v0.5.1`):** единая точка входа, паспорт, архитектура, сводка науки и Ghidra, матрица готовности `HINT 2.2 vs Hitori v0.5.1`, дорожная карта и перспективы `v0.6+` |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Архитектура `Hitori` (`v0.5.1`):** 4 крейта (`hint-core`, `hint-ai`, `hint-mcp`, `src-tauri`), 38 IPC-команд (`spawn_blocking`), code-splitting UI и покрытие всех подсистем |
 | [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md) | **Спецификация интерфейса рабочей станции (Modern AI-Studio UI):** единая шапка `44 px`, отдельный экран запуска, контекстный правый рельс, Grid Diagram с плавающей капсулой, `Hitori AI`, «База vs Текущая», графики и 12 модальных окон |
 | [DESIGN.md](DESIGN.md) / [AGENTS.md](AGENTS.md) | **Дизайн-система и правила проекта:** все CSS-токены светлой/тёмной тем, термодинамическая палитра, правила каскада Tailwind v4 и локальный скилл `.agents/skills/hitori-ui-design` |
 | [docs/GHIDRA_RE_REPORT.md](docs/GHIDRA_RE_REPORT.md) | **Отчёт полного реверс-инжиниринга `IntEn.exe` в Ghidra 12.2:** алгоритмы `Dialog 138`, интервального сплита `Dialogs 151/152`, точные таблицы `22/33/6`, формулы Бата/Холла и карта адресов функций |
@@ -66,7 +66,7 @@
 | [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md) | Карта всех пунктов меню оригинала, замен ActiveX-компонентов (`.ocx`) и расширений Hitori сверх HINT 2.2 |
 | [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md) | Шпаргалка сборки, тестов (`44/44`), `clippy`, выпуска `Hitori.exe` + `hitori-mcp.exe` и работы с Ghidra 12.2 |
 | [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) | Стандарт веток (`main` / `dev` / `feat/*`), Conventional Commits и чек-лист перед пушем |
-| [DEVLOG.md](DEVLOG.md) | Полный хронологический дневник разработки (от первого анализа `IntEn.exe` до релиза `v0.5.0`) |
+| [DEVLOG.md](DEVLOG.md) | Полный хронологический дневник разработки (от первого анализа `IntEn.exe` до релиза `v0.5.1`) |
 
 ---
 
