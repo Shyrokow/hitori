@@ -998,3 +998,111 @@ const ISSUE_CODE_LABELS_RU: Record<string, string> = {
 export function formatIssueCode(code: string): string {
   return ISSUE_CODE_LABELS_RU[code] ?? code;
 }
+
+/* ==================== AI ASSISTANT (`crates/hint-ai`) ==================== */
+
+export type AiProviderKind =
+  | "Gemini"
+  | "OpenAi"
+  | "OpenRouter"
+  | "DeepSeek"
+  | "Ollama"
+  | "CustomOpenAi";
+
+export interface ProviderPresetInfo {
+  kind: AiProviderKind;
+  label_ru: string;
+  default_base_url: string;
+  default_model: string;
+  requires_api_key: boolean;
+  supports_vision: boolean;
+  preset_models: string[];
+}
+
+export interface AiConfig {
+  provider: AiProviderKind;
+  api_key: string;
+  model: string;
+  base_url: string | null;
+  temperature: number | null;
+  max_tool_steps: number;
+  auto_apply: boolean;
+}
+
+export interface ChatAttachment {
+  mime_type: string;
+  base64_data: string;
+  filename?: string | null;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  text: string;
+  attachments: ChatAttachment[];
+}
+
+export interface ToolCallTrace {
+  tool_name: string;
+  label_ru: string;
+  is_mutating: boolean;
+  summary: string;
+  success: boolean;
+}
+
+export interface KpiSnapshot {
+  num_streams: number;
+  num_utilities: number;
+  num_exchangers: number;
+  num_splits: number;
+  dt_min: number;
+  t_pinch_hot: number | null;
+  t_pinch_cold: number | null;
+  q_hot_min: number;
+  q_cold_min: number;
+  total_hot_utility: number;
+  total_cold_utility: number;
+  total_recuperated: number;
+  total_area: number;
+  total_capex: number;
+  total_opex: number;
+  total_annual_cost: number;
+  total_pinch_penalty: number;
+  error_count: number;
+  warning_count: number;
+  all_streams_complete: boolean;
+}
+
+export interface ProposedAction {
+  kind: string;
+  description_ru: string;
+}
+
+export interface ProposedChangeSet {
+  document: WorkspaceDocument;
+  actions: ProposedAction[];
+  before: KpiSnapshot;
+  after: KpiSnapshot;
+}
+
+export interface AiTurnRequest {
+  config: AiConfig;
+  document: WorkspaceDocument;
+  history: ChatMessage[];
+  user_message: string;
+  attachments: ChatAttachment[];
+}
+
+export interface AiTurnResponse {
+  reply: string;
+  tool_traces: ToolCallTrace[];
+  proposal: ProposedChangeSet | null;
+  provider_label: string;
+  model_used: string;
+  total_tokens: number | null;
+}
+
+export interface AiConnectionCheck {
+  ok: boolean;
+  message: string;
+  available_models: string[];
+}
