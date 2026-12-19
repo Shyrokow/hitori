@@ -922,6 +922,25 @@ fn generate_report_cmd(document: WorkspaceDocument, sections: ReportSections) ->
     GeneratedReport { html, markdown }
 }
 
+#[tauri::command]
+fn ai_provider_presets_cmd() -> Vec<hint_ai::ProviderPresetInfo> {
+    hint_ai::provider_presets()
+}
+
+#[tauri::command]
+async fn ai_test_connection_cmd(config: hint_ai::AiConfig) -> Result<hint_ai::AiConnectionCheck, String> {
+    tauri::async_runtime::spawn_blocking(move || hint_ai::test_connection(&config))
+        .await
+        .map_err(|e| format!("Ошибка фоновой задачи проверки ИИ: {e}"))
+}
+
+#[tauri::command]
+async fn ai_chat_turn_cmd(request: hint_ai::AiTurnRequest) -> Result<hint_ai::AiTurnResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || hint_ai::run_agent_turn(&request))
+        .await
+        .map_err(|e| format!("Ошибка фоновой задачи ИИ-ассистента: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -960,6 +979,9 @@ pub fn run() {
             run_network_sensitivity_cmd,
             evaluate_furnace_cmd,
             generate_report_cmd,
+            ai_provider_presets_cmd,
+            ai_test_connection_cmd,
+            ai_chat_turn_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hitori Tauri application");

@@ -331,11 +331,21 @@
    * Добавлен словарь `formatIssueCode()` для всех 13 диагностических кодов (например, `DT_MIN_VIOLATION` → **«Нарушение ΔT_min»**, `TEMP_CROSSOVER` → **«Температурное пересечение»**, `CROSS_PINCH_MATCH` → **«Перенос тепла через пинч»**); исходный код сохранён во всплывающей подсказке `title`.
 3. **Верификация `v0.3.6`:** `cargo test --offline --workspace` (**39/39 PASS**), `clippy -D warnings` (**0**), `tsc --noEmit` + `vite build` (**0**), пересобран `Hitori.exe`.
 
-### Итог Фазы D2 (`v0.3.0` → `v0.3.6`) и дальнейшие горизонты
-* [x] **Этап 1 (`feat/core-exact-costs-and-formulas`):** точные таблицы стоимости HINT 2.2 (22/33/6), аннуитет `StandardCrf`/`HintLegacy`, формулы `H(T)/T(H)`.
-* [x] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
-* [x] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
-* [x] **Этап 4 (`feat/parser-int-v22-full`):** полное чтение и запись всех 8 секций `.int` v22 + Golden/round-trip тесты.
-* [x] **Этап 5 (`feat/core-ua-simulation-and-sensitivity`):** поверочная симуляция при фиксированном $UA$ (`FUN_004265d0`) + сетевой анализ чувствительности.
-* [x] **Этап 6 (`feat/ui-hint-ux-polish` → `v0.3.0`):** `Shift+Click` петли/пути, контекстные меню, `Format`, `More Plots`, `Autosave`, печать, сборка `Hitori.exe` и релиз `v0.3.0`.
-* [ ] *(Отложено)* Фаза E: `crates/hint-ai` — ИИ-ассистент через tool-calling к `hint-core`.
+### Фаза E — Релиз `v0.4.0` (`feat/ai-assistant`): встроенный ИИ-ассистент `Hitori AI` (`crates/hint-ai`)
+1. **Новый крейт `crates/hint-ai` (zero external HTTP/TLS bloat):**
+   * Нативный Windows-транспорт [`http.rs`](crates/hint-ai/src/http.rs) через `winhttp.dll` (TLS 1.3, системные сертификаты, автоматический прокси/VPN для облачных API и прямой обход прокси для `localhost`/`127.0.0.1` Ollama/LM Studio, 100% оффлайн-сборка).
+   * Двойной адаптер протоколов [`providers.rs`](crates/hint-ai/src/providers.rs): нативный **Google Gemini Interactions API (`POST /v1/interactions`)** со схемой `steps`, `previous_interaction_id` и актуальными моделями (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`) + **OpenAI-совместимый API (`/chat/completions`)** для **OpenAI**, **OpenRouter**, **DeepSeek**, **локального Ollama** и пользовательских серверов (BYOK, ключи хранятся только локально).
+   * **15 инженерных инструментов над `hint-core` ([`tools.rs`](crates/hint-ai/src/tools.rs)):**
+     * *Аналитика (read-only):* `get_workspace_summary`, `check_pinch_feasibility`, `preview_exchanger`, `optimize_dt_min`, `find_loops_and_paths`, `simulate_fixed_ua`, `analyze_exergy_and_retrofit`.
+     * *Синтез и правки в песочнице:* `import_project_data` (импорт из текста, таблиц и скриншотов), `update_project_settings`, `add_or_update_stream`, `add_or_update_utility`, `split_stream`, `place_exchanger`, `remove_exchanger`, `apply_loop_or_path_shift`.
+   * Все мутации выполняются на изолированной копии `WorkspaceDocument`, проверяются решателем `hint-core` и возвращаются в виде **`ProposedChangeSet`** с точным сравнением KPI **«До / После»** ($Q_H$, $Q_C$, рекуперация, площадь, TAC, ошибки/предупреждения).
+2. **Tauri IPC и выдвижная правая панель (`src-tauri/src/lib.rs`, `AiAssistantPanel.tsx`, `App.tsx`, `InspectorPanel.tsx`, `BottomDock.tsx`):**
+   * Добавлены 3 асинхронные IPC-команды (`ai_provider_presets_cmd`, `ai_test_connection_cmd`, `ai_chat_turn_cmd` через `spawn_blocking`).
+   * В правой панели рабочей станции добавлен переключатель **Инспектор / ИИ-ассистент**, кнопка **«ИИ»** в тулбаре и горячая клавиша **`Ctrl+I`** (работает на RU и EN раскладках).
+   * Реализованы: выбор провайдера/модели и тест подключения (`⚙`), **безопасный режим с подтверждением** (карточка «До / После» + «Применить к проекту» / «Отклонить») + переключатель **«Авторежим»** (с откатом по `Ctrl+Z`), вставка скриншотов таблиц по **`Ctrl+V`** или через файл, сворачиваемая трассировка вызовов `hint-core` и контекстные кнопки **«Спросить ИИ»** на всех диагностических предупреждениях.
+3. **Верификация `v0.4.0`:** `cargo test --offline --workspace` (**43/43 PASS**, вкл. сквозные тесты циклов Gemini Interactions и OpenAI tool-calling), `clippy -D warnings` (**0**), `tsc --noEmit` + `vite build` (**0**), пересобран `Hitori.exe`.
+
+### Итог и дальнейшие горизонты
+* [x] **Фазы A–D2 (`v0.3.0` → `v0.3.6`):** 100% паритет с HINT 2.2 (Ghidra 12.2) + расширенная теория пинч-анализа, создание проектов с нуля, перетаскивание узлов ТО с наклоном, экспорт SVG/PNG 3×, полная русификация.
+* [x] **Фаза E (`feat/ai-assistant` → `v0.4.0`):** встроенный мульти-провайдерный ИИ-ассистент `Hitori AI` (`crates/hint-ai`) с 15 инструментами `hint-core`, мультимодальным импортом скриншотов и карточками «До / После».
+* [ ] **Фаза D3 (`perf/...` & `ui/...`):** профилирование, уменьшение размера `Hitori.exe`, code-splitting UI, «Недавние файлы» и инсталлятор Windows.
