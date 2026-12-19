@@ -63,20 +63,51 @@ impl AiProviderKind {
         match self {
             Self::Gemini => vec![
                 "gemini-4-hydrogen",
+                "gemini-3.5-flash-lite",
+                "gemma-4-31b-it",
                 "gemini-4-neon",
                 "gemini-4-carbon",
-                "gemini-3.5-flash-lite",
             ],
             Self::OpenAi => vec!["gpt-4.1-mini", "gpt-4.1", "gpt-4o", "o4-mini"],
             Self::OpenRouter => vec![
+                "google/gemma-3-27b-it:free",
+                "meta-llama/llama-3.3-70b-instruct:free",
                 "google/gemini-2.5-flash",
                 "anthropic/claude-sonnet-4",
-                "openai/gpt-4.1-mini",
-                "deepseek/deepseek-chat-v3-0324",
             ],
             Self::DeepSeek => vec!["deepseek-chat", "deepseek-reasoner"],
             Self::Ollama => vec!["qwen2.5:14b", "qwen2.5:7b", "llama3.1:8b", "gemma3:12b"],
             Self::CustomOpenAi => vec!["local-model"],
+        }
+    }
+
+    pub fn free_tier_hint_ru(self) -> &'static str {
+        match self {
+            Self::Gemini => {
+                "Бесплатный ключ (Free Tier) в Google AI Studio — без карты для моделей Flash-Lite / Gemma"
+            }
+            Self::OpenRouter => {
+                "Бесплатные модели с суффиксом :free (ключ OpenRouter создаётся бесплатно)"
+            }
+            Self::Ollama => {
+                "100% бесплатно и оффлайн без ключей: установите Ollama и запустите ollama pull qwen2.5:14b"
+            }
+            Self::OpenAi => "Платный API по факту использования (platform.openai.com)",
+            Self::DeepSeek => "Недорогой облачный API DeepSeek (platform.deepseek.com)",
+            Self::CustomOpenAi => {
+                "Любой OpenAI-совместимый сервер (LM Studio, vLLM или корпоративный прокси)"
+            }
+        }
+    }
+
+    pub fn key_url(self) -> &'static str {
+        match self {
+            Self::Gemini => "https://aistudio.google.com/apikey",
+            Self::OpenAi => "https://platform.openai.com/api-keys",
+            Self::OpenRouter => "https://openrouter.ai/keys",
+            Self::DeepSeek => "https://platform.deepseek.com/api_keys",
+            Self::Ollama => "https://ollama.com/download",
+            Self::CustomOpenAi => "",
         }
     }
 }
@@ -91,16 +122,18 @@ pub struct ProviderPresetInfo {
     pub requires_api_key: bool,
     pub supports_vision: bool,
     pub preset_models: Vec<String>,
+    pub free_tier_hint_ru: String,
+    pub key_url: String,
 }
 
 /// Returns all supported provider presets in UI display order.
 pub fn provider_presets() -> Vec<ProviderPresetInfo> {
     let all = [
         AiProviderKind::Gemini,
-        AiProviderKind::OpenAi,
         AiProviderKind::OpenRouter,
-        AiProviderKind::DeepSeek,
         AiProviderKind::Ollama,
+        AiProviderKind::OpenAi,
+        AiProviderKind::DeepSeek,
         AiProviderKind::CustomOpenAi,
     ];
     all.into_iter()
@@ -116,6 +149,8 @@ pub fn provider_presets() -> Vec<ProviderPresetInfo> {
                 .into_iter()
                 .map(ToString::to_string)
                 .collect(),
+            free_tier_hint_ru: kind.free_tier_hint_ru().to_string(),
+            key_url: kind.key_url().to_string(),
         })
         .collect()
 }
