@@ -380,23 +380,29 @@ fn new_demo_workspace() -> WorkspaceAnalysis {
 }
 
 #[tauri::command]
-fn analyze_workspace(document: WorkspaceDocument) -> WorkspaceAnalysis {
-    compute_analysis(document)
+async fn analyze_workspace(document: WorkspaceDocument) -> Result<WorkspaceAnalysis, String> {
+    tauri::async_runtime::spawn_blocking(move || compute_analysis(document))
+        .await
+        .map_err(|e| format!("Ошибка фонового расчёта: {e}"))
 }
 
 #[tauri::command]
-fn sweep_dt_min_cmd(
+async fn sweep_dt_min_cmd(
     streams: Vec<Stream>,
     dt_start: f64,
     dt_end: f64,
     steps: usize,
     cost_model: CostModel,
     settings: Option<AnalysisSettings>,
-) -> DtMinSweepResponse {
-    let cfg = settings.unwrap_or_default();
-    let points = sweep_dt_min_with_settings(&streams, dt_start, dt_end, steps, &cost_model, &cfg);
-    let optimum = optimize_dt_min_with_settings(&streams, dt_start, dt_end, &cost_model, &cfg);
-    DtMinSweepResponse { points, optimum }
+) -> Result<DtMinSweepResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = settings.unwrap_or_default();
+        let points = sweep_dt_min_with_settings(&streams, dt_start, dt_end, steps, &cost_model, &cfg);
+        let optimum = optimize_dt_min_with_settings(&streams, dt_start, dt_end, &cost_model, &cfg);
+        DtMinSweepResponse { points, optimum }
+    })
+    .await
+    .map_err(|e| format!("Ошибка фонового сканирования ΔT_min: {e}"))
 }
 
 #[tauri::command]
@@ -762,116 +768,134 @@ fn evaluate_enthalpy_formula_cmd(
 }
 
 #[tauri::command]
-fn analyze_retrofit_cmd(document: WorkspaceDocument) -> RetrofitAnalysisResult {
-    let active_streams = document.active_streams();
-    let hen = document.to_hen();
-    let hen_eval = hen.evaluate_with_mode(
-        &document.cost_model,
-        document.settings.annualization_mode,
-    );
-    analyze_retrofit(
-        &active_streams,
-        &document.cost_model,
-        &document.settings,
-        &hen,
-        &hen_eval,
-    )
+async fn analyze_retrofit_cmd(document: WorkspaceDocument) -> Result<RetrofitAnalysisResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let active_streams = document.active_streams();
+        let hen = document.to_hen();
+        let hen_eval = hen.evaluate_with_mode(
+            &document.cost_model,
+            document.settings.annualization_mode,
+        );
+        analyze_retrofit(
+            &active_streams,
+            &document.cost_model,
+            &document.settings,
+            &hen,
+            &hen_eval,
+        )
+    })
+    .await
+    .map_err(|e| format!("Ошибка фонового анализа реконструкции: {e}"))
 }
 
 #[tauri::command]
-fn run_sensitivity_cmd(
+async fn run_sensitivity_cmd(
     document: WorkspaceDocument,
     parameter: SensitivityParameter,
     min_val: f64,
     max_val: f64,
     num_points: usize,
 ) -> Result<SensitivityResult, String> {
-    let active_streams = document.active_streams();
-    run_sensitivity(
-        &active_streams,
-        document.project.dt_min,
-        &document.cost_model,
-        &document.settings,
-        parameter,
-        min_val,
-        max_val,
-        num_points,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let active_streams = document.active_streams();
+        run_sensitivity(
+            &active_streams,
+            document.project.dt_min,
+            &document.cost_model,
+            &document.settings,
+            parameter,
+            min_val,
+            max_val,
+            num_points,
+        )
+    })
+    .await
+    .map_err(|e| format!("Ошибка фонового анализа чувствительности: {e}"))?
 }
 
 #[tauri::command]
-fn run_sensitivity_sweep_cmd(
+async fn run_sensitivity_sweep_cmd(
     document: WorkspaceDocument,
     parameter: SensitivityParameter,
     sweep: SweepValues,
 ) -> Result<SensitivityResult, String> {
-    let active_streams = document.active_streams();
-    run_sensitivity_with_sweep(
-        &active_streams,
-        document.project.dt_min,
-        &document.cost_model,
-        &document.settings,
-        parameter,
-        &sweep,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let active_streams = document.active_streams();
+        run_sensitivity_with_sweep(
+            &active_streams,
+            document.project.dt_min,
+            &document.cost_model,
+            &document.settings,
+            parameter,
+            &sweep,
+        )
+    })
+    .await
+    .map_err(|e| format!("Ошибка фонового скана чувствительности: {e}"))?
 }
 
 #[tauri::command]
-fn simulate_fixed_ua_cmd(
+async fn simulate_fixed_ua_cmd(
     document: WorkspaceDocument,
     ua_overrides: HashMap<usize, f64>,
     calc_sequence: Option<Vec<usize>>,
 ) -> Result<FixedUaSimulationResult, String> {
-    let active_streams = document.active_streams();
-    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
-    let util_placement =
-        fit_utilities_to_gcc(&pinch, &document.utilities);
-    let util_pinch_temps: Vec<f64> = util_placement
-        .utility_pinches
-        .iter()
-        .map(|p| p.t_shifted)
-        .collect();
-    let mut hen = document.to_hen();
-    let _ = hen.solve_network(&util_pinch_temps);
-    let (_sim_hen, res) = hen.simulate_fixed_ua(
-        &document.cost_model,
-        document.settings.annualization_mode,
-        &util_pinch_temps,
-        &ua_overrides,
-        calc_sequence.as_deref(),
-    )?;
-    Ok(res)
+    tauri::async_runtime::spawn_blocking(move || {
+        let active_streams = document.active_streams();
+        let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+        let util_placement = fit_utilities_to_gcc(&pinch, &document.utilities);
+        let util_pinch_temps: Vec<f64> = util_placement
+            .utility_pinches
+            .iter()
+            .map(|p| p.t_shifted)
+            .collect();
+        let mut hen = document.to_hen();
+        let _ = hen.solve_network(&util_pinch_temps);
+        let (_sim_hen, res) = hen.simulate_fixed_ua(
+            &document.cost_model,
+            document.settings.annualization_mode,
+            &util_pinch_temps,
+            &ua_overrides,
+            calc_sequence.as_deref(),
+        )?;
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Ошибка фоновой симуляции UA: {e}"))?
 }
 
 #[tauri::command]
-fn run_network_sensitivity_cmd(
+async fn run_network_sensitivity_cmd(
     document: WorkspaceDocument,
     parameter: NetworkSensitivityParameter,
     sweep: SweepValues,
     ua_overrides: HashMap<usize, f64>,
     calc_sequence: Option<Vec<usize>>,
 ) -> Result<NetworkSensitivityResult, String> {
-    let active_streams = document.active_streams();
-    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
-    let util_placement =
-        fit_utilities_to_gcc(&pinch, &document.utilities);
-    let util_pinch_temps: Vec<f64> = util_placement
-        .utility_pinches
-        .iter()
-        .map(|p| p.t_shifted)
-        .collect();
-    let mut hen = document.to_hen();
-    let _ = hen.solve_network(&util_pinch_temps);
-    run_network_sensitivity(
-        &hen,
-        &document.cost_model,
-        &document.settings,
-        &util_pinch_temps,
-        parameter,
-        &sweep,
-        &ua_overrides,
-        calc_sequence.as_deref(),
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let active_streams = document.active_streams();
+        let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+        let util_placement = fit_utilities_to_gcc(&pinch, &document.utilities);
+        let util_pinch_temps: Vec<f64> = util_placement
+            .utility_pinches
+            .iter()
+            .map(|p| p.t_shifted)
+            .collect();
+        let mut hen = document.to_hen();
+        let _ = hen.solve_network(&util_pinch_temps);
+        run_network_sensitivity(
+            &hen,
+            &document.cost_model,
+            &document.settings,
+            &util_pinch_temps,
+            parameter,
+            &sweep,
+            &ua_overrides,
+            calc_sequence.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Ошибка фонового сетевого анализа: {e}"))?
 }
 
 #[tauri::command]
@@ -894,32 +918,39 @@ fn evaluate_furnace_cmd(
 }
 
 #[tauri::command]
-fn generate_report_cmd(document: WorkspaceDocument, sections: ReportSections) -> GeneratedReport {
-    let analysis = compute_analysis(document);
-    let html = generate_html_report(
-        &analysis.document,
-        &analysis.pinch,
-        &analysis.targets,
-        &analysis.feasibility,
-        &analysis.utility_placement,
-        &analysis.hen_eval,
-        &analysis.remaining_problem,
-        &analysis.nam,
-        &analysis.loops,
-        &analysis.paths,
-        &analysis.disturbances,
-        &analysis.exergy,
-        sections,
-    );
-    let markdown = generate_markdown_report(
-        &analysis.document,
-        &analysis.pinch,
-        &analysis.targets,
-        &analysis.hen_eval,
-        &analysis.remaining_problem,
-        &analysis.exergy,
-    );
-    GeneratedReport { html, markdown }
+async fn generate_report_cmd(
+    document: WorkspaceDocument,
+    sections: ReportSections,
+) -> Result<GeneratedReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let analysis = compute_analysis(document);
+        let html = generate_html_report(
+            &analysis.document,
+            &analysis.pinch,
+            &analysis.targets,
+            &analysis.feasibility,
+            &analysis.utility_placement,
+            &analysis.hen_eval,
+            &analysis.remaining_problem,
+            &analysis.nam,
+            &analysis.loops,
+            &analysis.paths,
+            &analysis.disturbances,
+            &analysis.exergy,
+            sections,
+        );
+        let markdown = generate_markdown_report(
+            &analysis.document,
+            &analysis.pinch,
+            &analysis.targets,
+            &analysis.hen_eval,
+            &analysis.remaining_problem,
+            &analysis.exergy,
+        );
+        GeneratedReport { html, markdown }
+    })
+    .await
+    .map_err(|e| format!("Ошибка фоновой генерации отчёта: {e}"))
 }
 
 #[derive(Debug, Clone, Serialize)]

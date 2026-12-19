@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Clock,
   Download,
   FilePlus2,
   FolderOpen,
@@ -19,15 +20,13 @@ import {
 import { exportSvgToFile, exportSvgToPngFile } from "../../utils/svgExport";
 import {
   DEFAULT_GRID_FORMAT,
-  type GridFormatSettings,
-} from "../modals/GridFormatAndPlotsModals";
-import {
   streamDh,
   streamKind,
   streamMcp,
   streamTs,
   streamTt,
   type ExchangerSide,
+  type GridFormatSettings,
   type HeatLoadLoop,
   type HeatLoadPath,
   type ShiftStep,
@@ -43,10 +42,20 @@ export type SelectedEntity =
 
 export type GridToolMode = "select" | "connect" | "split";
 
+export interface RecentFileEntry {
+  path: string;
+  name: string;
+  title: string;
+  openedAt: string;
+}
+
 interface GridDiagramCanvasProps {
   analysis: WorkspaceAnalysis;
   selected: SelectedEntity;
   onSelect: (entity: SelectedEntity) => void;
+  onHoverStream?: (streamId: number | null) => void;
+  recentFiles?: RecentFileEntry[];
+  onOpenRecentFile?: (path: string) => void;
   toolMode: GridToolMode;
   onToolModeChange: (m: GridToolMode) => void;
   showUtilities: boolean;
@@ -93,6 +102,9 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   analysis,
   selected,
   onSelect,
+  onHoverStream,
+  recentFiles = [],
+  onOpenRecentFile,
   toolMode,
   onToolModeChange,
   showUtilities,
@@ -848,6 +860,46 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 </button>
               </div>
 
+              {recentFiles.length > 0 && onOpenRecentFile && (
+                <div
+                  className="pt-2 border-t space-y-1.5"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div
+                    className="text-[10.5px] font-semibold flex items-center gap-1"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <Clock size={11} /> Недавние файлы
+                  </div>
+                  <div className="space-y-1 max-h-28 overflow-y-auto">
+                    {recentFiles.slice(0, 5).map((rf) => (
+                      <button
+                        key={rf.path}
+                        type="button"
+                        className="w-full text-left px-2 py-1 rounded-xs border text-[11px] flex items-center justify-between gap-2 hover:opacity-90"
+                        style={{
+                          background: "var(--bg-paper)",
+                          borderColor: "var(--border)",
+                          color: "var(--text-main)",
+                        }}
+                        onClick={() => onOpenRecentFile(rf.path)}
+                        title={rf.path}
+                      >
+                        <span className="truncate font-medium">
+                          {rf.name}{" "}
+                          {rf.title && rf.title !== rf.name && (
+                            <span style={{ color: "var(--text-muted)" }}>— {rf.title}</span>
+                          )}
+                        </span>
+                        <span className="text-[10px] shrink-0 num" style={{ color: "var(--text-muted)" }}>
+                          {rf.openedAt}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div
                 className="text-[11px] pt-2 border-t space-y-1"
                 style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
@@ -1008,6 +1060,8 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             return (
               <g
                 key={`stream-${s.id}`}
+                onMouseEnter={() => onHoverStream?.(s.id)}
+                onMouseLeave={() => onHoverStream?.(null)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();

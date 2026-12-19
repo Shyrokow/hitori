@@ -355,7 +355,24 @@
    * В `App.tsx` добавлено отслеживание внешнего изменения открытого `.hitori.json` (через `get_file_mtime_cmd`) с баннером **«Обновить проект»** в 1 клик (с сохранением истории `Ctrl+Z`).
 3. **Верификация `v0.4.1`:** `cargo test --offline --workspace` (**44/44 PASS**, вкл. полный сквозной тест MCP-сервера), `clippy -D warnings` (**0**), `tsc --noEmit` + `vite build` (**0**), собраны оба автономных бинарника: **`Hitori.exe`** и **`hitori-mcp.exe`**.
 
+### Фаза D3 — Релиз `v0.5.0` (`feat/perf-and-ux-polish`): оптимизация скорости/размера, code-splitting и UX-полировка
+1. **Оптимизация сборки и размера бинарников (`Cargo.toml`, `src-tauri/src/lib.rs`, `src-tauri/tauri.conf.json`):**
+   * В `[profile.release]` включены `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`:
+     * **`Hitori.exe` уменьшен с `12.05 МБ` до `6.22 МБ` (−46%)**;
+     * **`hitori-mcp.exe` уменьшен с `1.76 МБ` до `1.21 МБ` (−32%)**.
+   * **8 ресурсоёмких IPC-команд** (`analyze_workspace`, `sweep_dt_min_cmd`, `analyze_retrofit_cmd`, `run_sensitivity_cmd`, `run_sensitivity_sweep_cmd`, `simulate_fixed_ua_cmd`, `run_network_sensitivity_cmd`, `generate_report_cmd`) переведены на фоновые потоки `tauri::async_runtime::spawn_blocking` — интерфейс не блокируется даже на крупных сетях.
+   * В `tauri.conf.json` добавлены ассоциации файлов `.int` / `.hitori` и метаданные бандла.
+2. **Code-splitting фронтенда (`ui/vite.config.ts`, `ui/src/App.tsx`, `ui/src/types/hint.ts`):**
+   * Настроены `manualChunks` (`react-vendor`, `lucide-icons`, `tauri-api`) и ленивая загрузка (`React.lazy` + `Suspense`) для всех 8 графиков, панели `Hitori AI` и 12 модальных окон.
+   * **Стартовый JS-чанк `index.js` сокращён с `579.9 кБ` до `172.4 кБ` (−70.3%)** при **0 предупреждений Vite**.
+3. **UX-полировка (`App.tsx`, `GridDiagramCanvas.tsx`, `EngineeringCharts.tsx`, `BottomDock.tsx`):**
+   * **«Недавние файлы»** (`localStorage`, до 8 проектов) в меню `Файл` и на стартовом экране пустого проекта.
+   * **Перетаскиваемый ресайзер правой панели** (`280–620 px`, запоминает ширину) для комфортной работы с Инспектором и `Hitori AI`.
+   * **Синхронная подсветка потока в Split View:** наведение на поток на `GridDiagramCanvas` подсвечивает его температурный диапазон на **Составных кривых** и **БСК (GCC)**.
+   * **Сравнение вариантов сети «База vs Текущая»:** новая вкладка в нижнем доке («📌 Зафиксировать базу» → таблица дельт по $Q_H$, $Q_C$, рекуперации, площади, CAPEX, OPEX, TAC, числу ТО и кросс-пинчу + живой бейдж `ΔTAC` в Status Bar).
+4. **Верификация `v0.5.0`:** `cargo test --offline --workspace` (**44/44 PASS**), `clippy -D warnings` (**0**), `tsc --noEmit` + `vite build` (**0 ошибок и 0 предупреждений чанков**).
+
 ### Итог и дальнейшие горизонты
 * [x] **Фазы A–D2 (`v0.3.0` → `v0.3.6`):** 100% паритет с HINT 2.2 (Ghidra 12.2) + расширенная теория пинч-анализа, создание проектов с нуля, перетаскивание узлов ТО с наклоном, экспорт SVG/PNG 3×, полная русификация.
-* [x] **Фаза E (`feat/ai-assistant` → `v0.4.0`):** встроенный мульти-провайдерный ИИ-ассистент `Hitori AI` (`crates/hint-ai`) с 15 инструментами `hint-core`, мультимодальным импортом скриншотов и карточками «До / После».
-* [ ] **Фаза D3 (`perf/...` & `ui/...`):** профилирование, уменьшение размера `Hitori.exe`, code-splitting UI, «Недавние файлы» и инсталлятор Windows.
+* [x] **Фаза E (`v0.4.0` → `v0.4.1`):** встроенный мульти-провайдерный ИИ-ассистент `Hitori AI` (`crates/hint-ai`) + локальный MCP-сервер `hitori-mcp.exe` (20 инструментов) для подписок с живой синхронизацией файла.
+* [x] **Фаза D3 (`feat/perf-and-ux-polish` → `v0.5.0`):** оптимизация размера (`Hitori.exe` −46%, `hitori-mcp.exe` −32%), code-splitting UI (−70% стартового чанка), async `spawn_blocking`, «Недавние файлы», ресайз правой панели, Split View подсветка потоков и сравнение вариантов сети «База vs Текущая».
