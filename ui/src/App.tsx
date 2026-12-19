@@ -437,6 +437,8 @@ export function App() {
         setShowBottomDock(true);
         if (openStreamEditorAfter) {
           setModal({ kind: "streamEditor", streamId: null, initialIsHot: true });
+        } else {
+          setModal({ kind: "none" });
         }
       } catch (err) {
         setErrorMsg(`Ошибка создания проекта: ${String(err)}`);
@@ -1213,7 +1215,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v0.3.2 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.3.3 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1686,7 +1688,7 @@ export function App() {
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.2</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.3</span>
         </div>
       </div>
 
@@ -1777,25 +1779,36 @@ export function App() {
           initialIsHot={modal.initialIsHot}
           onClose={() => setModal({ kind: "none" })}
           onSaveStream={handleSaveStreamFromModal}
+          onDeleteStream={(streamId) =>
+            handleUpdateDocument((d) => ({
+              ...d,
+              project: {
+                ...d.project,
+                streams: d.project.streams.filter((s) => s.id !== streamId),
+              },
+              splits: d.splits.filter((sp) => sp.stream_id !== streamId),
+            }))
+          }
         />
       )}
 
       {modal.kind === "about" && (
         <div
           className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-          onClick={() => setModal({ kind: "none" })}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setModal({ kind: "none" });
+          }}
         >
           <div
             className="w-full max-w-xl border rounded-sm shadow-2xl overflow-hidden"
             style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               className="px-3 py-2 border-b flex items-center justify-between"
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.3.2 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.3.3 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -1803,7 +1816,7 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori v0.3.2</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b>Hitori v0.3.3</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN), обеспечивающая полный паритет с <b>HINT 2.2</b> (Universidad de
                 Valladolid) и расширенная на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
               </p>

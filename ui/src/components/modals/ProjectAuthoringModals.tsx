@@ -82,7 +82,6 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ onClose, onCre
         },
         openStreamEditorAfter
       );
-      onClose();
     } finally {
       setBusy(false);
     }
@@ -91,12 +90,13 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ onClose, onCre
   return (
     <div
       className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className="w-full max-w-xl border rounded-sm shadow-2xl overflow-hidden"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="px-3.5 py-2 border-b flex items-center justify-between"
@@ -112,7 +112,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ onClose, onCre
 
         <div className="p-4 space-y-3.5 text-[11.5px]">
           <div className="grid grid-cols-12 gap-2.5">
-            <label className="col-span-6 block">
+            <label className="col-span-5 block">
               <span className="text-[10.5px] font-semibold" style={{ color: "var(--text-secondary)" }}>
                 Название проекта
               </span>
@@ -127,7 +127,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ onClose, onCre
                 placeholder="Напр., Рекуперация блока АТ-2"
               />
             </label>
-            <label className="col-span-3 block">
+            <label className="col-span-4 block">
               <span className="text-[10.5px] font-semibold" style={{ color: "var(--text-secondary)" }}>
                 Шкала температур
               </span>
@@ -273,6 +273,7 @@ interface StreamEditorModalProps {
   initialIsHot?: boolean;
   onClose: () => void;
   onSaveStream: (stream: Stream, isNew: boolean) => void;
+  onDeleteStream?: (streamId: number) => void;
 }
 
 export const StreamEditorModal: React.FC<StreamEditorModalProps> = ({
@@ -281,6 +282,7 @@ export const StreamEditorModal: React.FC<StreamEditorModalProps> = ({
   initialIsHot = true,
   onClose,
   onSaveStream,
+  onDeleteStream,
 }) => {
   const doc = analysis.document;
   const uT = doc.project.temperature_scale === "Kelvin" ? "K" : "°C";
@@ -514,12 +516,13 @@ export const StreamEditorModal: React.FC<StreamEditorModalProps> = ({
   return (
     <div
       className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className="w-full max-w-2xl border rounded-sm shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="px-3.5 py-2 border-b flex items-center justify-between"
@@ -872,26 +875,70 @@ export const StreamEditorModal: React.FC<StreamEditorModalProps> = ({
             </div>
           )}
 
+          {/* Live list of already-added streams in current project (when authoring new streams) */}
+          {existing === null && doc.project.streams.length > 0 && (
+            <div
+              className="border rounded-xs p-2 space-y-1 max-h-32 overflow-auto"
+              style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+            >
+              <div className="text-[10.5px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+                Потоки в проекте «{doc.title}» ({doc.project.streams.length}):
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {doc.project.streams.map((st) => {
+                  const hot = streamKind(st) === "Hot";
+                  return (
+                    <span
+                      key={st.id}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xs border text-[10.5px] num"
+                      style={{
+                        background: hot ? "var(--hot-soft)" : "var(--cold-soft)",
+                        borderColor: hot ? "var(--hot)" : "var(--cold)",
+                        color: hot ? "var(--hot)" : "var(--cold)",
+                      }}
+                    >
+                      <b>{hot ? "H" : "C"}{st.id}</b>
+                      <span style={{ color: "var(--text-main)" }}>{st.name.slice(0, 18)}</span>
+                      <span>
+                        {streamTs(st).toFixed(0)}→{streamTt(st).toFixed(0)}{uT} ({streamDh(st) > 0 ? "+" : ""}
+                        {streamDh(st).toFixed(0)} кВт)
+                      </span>
+                      {onDeleteStream && (
+                        <button
+                          className="ml-0.5 hover:opacity-70"
+                          title="Удалить поток"
+                          onClick={() => onDeleteStream(st.id)}
+                        >
+                          <X size={10} />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Footer Buttons */}
           <div
             className="pt-2 border-t flex items-center justify-between gap-2"
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <button className="cad-btn" onClick={onClose}>
-              Закрыть
+              {existing === null && doc.project.streams.length > 0 ? "Готово — к расчёту" : "Закрыть"}
             </button>
             <div className="flex items-center gap-2">
               {existing === null && (
                 <button
-                  className="cad-btn"
+                  className="cad-btn cad-btn-primary"
                   disabled={!preview.stream}
                   onClick={() => handleCommit(true)}
                 >
-                  <Plus size={12} /> Добавить и ещё один
+                  <Plus size={12} /> Добавить и ещё один (Enter)
                 </button>
               )}
               <button
-                className="cad-btn cad-btn-primary"
+                className={existing ? "cad-btn cad-btn-primary" : "cad-btn"}
                 disabled={!preview.stream}
                 onClick={() => handleCommit(false)}
               >
