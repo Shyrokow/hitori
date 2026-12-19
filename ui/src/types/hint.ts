@@ -785,10 +785,89 @@ export interface RetrofitAnalysisResult {
   }[];
 }
 
+export type SweepValues =
+  | { Range: { min: number; max: number; num_points: number } }
+  | { Table: number[] };
+
 export type SensitivityParameter =
   | { StreamSupplyTemp: { stream_id: number } }
   | { StreamMcp: { stream_id: number } }
   | "DtMin";
+
+export type NetworkSensitivityParameter =
+  | { StreamSupplyTemp: { stream_id: number } }
+  | { StreamMcp: { stream_id: number } }
+  | "DtMin"
+  | { TempTempPct: { stream_id_1: number; stream_id_2: number } }
+  | { TempMcpPct: { temp_stream_id: number; mcp_stream_id: number } };
+
+export interface FixedUaExchangerResult {
+  id: number;
+  name: string;
+  ua_kw_per_k: number;
+  duty: number;
+  t_hot_in: number;
+  t_hot_out: number;
+  t_cold_in: number;
+  t_cold_out: number;
+  lmtd: number;
+  ft_factor: number;
+  min_approach: number;
+  iterations: number;
+  converged: boolean;
+}
+
+export interface FixedUaSimulationResult {
+  exchangers: FixedUaExchangerResult[];
+  calc_sequence: number[];
+  outer_iterations: number;
+  converged: boolean;
+  max_temp_residual: number;
+  total_recuperated_duty: number;
+  total_hot_utility: number;
+  total_cold_utility: number;
+  min_approach_k: number;
+  has_crossover: boolean;
+  evaluation: NetworkEvaluation;
+}
+
+export interface NetworkSensitivityExchangerSnapshot {
+  exchanger_id: number;
+  name: string;
+  duty: number;
+  t_hot_in: number;
+  t_hot_out: number;
+  t_cold_in: number;
+  t_cold_out: number;
+  min_approach: number;
+}
+
+export interface NetworkSensitivityPoint {
+  param_value: number;
+  q_hot_target: number;
+  q_cold_target: number;
+  q_hot_network: number;
+  q_cold_network: number;
+  q_recuperated: number;
+  min_approach_k: number;
+  has_crossover: boolean;
+  converged: boolean;
+  total_annual_cost: number;
+  exchangers: NetworkSensitivityExchangerSnapshot[];
+}
+
+export interface NetworkSensitivityResult {
+  parameter: NetworkSensitivityParameter;
+  label: string;
+  x_unit: string;
+  base_value: number;
+  calc_sequence: number[];
+  points: NetworkSensitivityPoint[];
+  elasticity_qh_net: number;
+  elasticity_qc_net: number;
+  elasticity_q_recup: number;
+  elasticity_tac: number;
+}
 
 export interface SensitivityPoint {
   param_value: number;

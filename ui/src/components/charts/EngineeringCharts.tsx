@@ -3,15 +3,21 @@ import { Flame, Play, Sparkles } from "lucide-react";
 import {
   analyzeRetrofit,
   evaluateFurnace,
-  runSensitivity,
+  runNetworkSensitivity,
+  runSensitivitySweep,
+  simulateFixedUa,
   sweepDtMin,
 } from "../../api/tauriBridge";
 import type {
   DtMinSweepResponse,
+  FixedUaSimulationResult,
   FurnaceEvaluation,
+  NetworkSensitivityParameter,
+  NetworkSensitivityResult,
   RetrofitAnalysisResult,
   SensitivityParameter,
   SensitivityResult,
+  SweepValues,
   WorkspaceAnalysis,
   WorkspaceDocument,
 } from "../../types/hint";
@@ -1029,115 +1035,465 @@ export const RetrofitView: React.FC<CommonViewProps> = ({ analysis, onUpdateDocu
 };
 
 /* ============================================================================
- * 8. SENSITIVITY, DISTURBANCES MATRIX & PLUS/MINUS MODIFICATION ADVISOR
+ * 8. SENSITIVITY (TARGET + FIXED-UA NETWORK), DISTURBANCES & PLUS/MINUS ADVISOR
  * ========================================================================== */
+function parseNumericTable(raw: string): number[] {
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => Number(s.trim().replace(",", ".")))
+    .filter((v) => Number.isFinite(v));
+}
+
+function parseSequenceIds(raw: string): number[] | null {
+  const nums = raw
+    .split(/[\s,;]+/)
+    .map((s) => Number(s.trim()))
+    .filter((v) => Number.isInteger(v) && v > 0);
+  return nums.length > 0 ? nums : null;
+}
+
 export const SensitivityView: React.FC<CommonViewProps> = ({ analysis }) => {
   const streams = analysis.document.project.streams;
+  const exchangers = analysis.document.exchangers;
+  const uT = tSym(analysis);
+
+  const [mode, setMode] = useState<"target" | "network">("target");
+  const [inputMode, setInputMode] = useState<"range" | "table">("range");
   const [paramKey, setParamKey] = useState("dt_min");
+  const [pairStream1, setPairStream1] = useState<number>(streams[0]?.id ?? 1);
+  const [pairStream2, setPairStream2] = useState<number>(streams[1]?.id ?? streams[0]?.id ?? 1);
   const [minVal, setMinVal] = useState(5);
   const [maxVal, setMaxVal] = useState(30);
   const [numPts, setNumPts] = useState(15);
-  const [res, setRes] = useState<SensitivityResult | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [tableText, setTableText] = useState("5, 10, 15, 20, 25, 30");
+  const [seqText, setSeqText] = useState("");
+  const [trackedHxId, setTrackedHxId] = useState<number>(exchangers[0]?.id ?? 0);
 
-  const handleRun = async () => {
-    setErr(null);
-    let param: SensitivityParameter = "DtMin";
-    if (paramKey.startsWith("ts:")) {
-      param = { StreamSupplyTemp: { stream_id: Number(paramKey.slice(3)) } };
-    } else if (paramKey.startsWith("cp:")) {
-      param = { StreamMcp: { stream_id: Number(paramKey.slice(3)) } };
+  const [targetRes, setTargetRes] = useState<SensitivityResult | null>(null);
+  const [netRes, setNetRes] = useState<NetworkSensitivityResult | null>(null);
+  const [uaSnapshot, setUaSnapshot] = useState<FixedUaSimulationResult | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    if (streams.length > 0 && !streams.some((s) => s.id === pairStream1)) {
+      setPairStream1(streams[0].id);
     }
-    try {
-      const r = await runSensitivity(analysis.document, param, minVal, maxVal, numPts);
-      setRes(r);
-    } catch (e) {
-      setErr(String(e));
+    if (streams.length > 1 && !streams.some((s) => s.id === pairStream2)) {
+      setPairStream2(streams[1].id);
+    } else if (streams.length === 1) {
+      setPairStream2(streams[0].id);
+    }
+  }, [streams, pairStream1, pairStream2]);
+
+  useEffect(() => {
+    if (exchangers.length > 0 && !exchangers.some((e) => e.id === trackedHxId)) {
+      setTrackedHxId(exchangers[0].id);
+    }
+  }, [exchangers, trackedHxId]);
+
+  const applyParamDefaults = (k: string) => {
+    setParamKey(k);
+    if (k === "dt_min") {
+      const lo = Math.max(2, Number((analysis.document.project.dt_min * 0.5).toFixed(1)));
+      const hi = Number((analysis.document.project.dt_min * 1.8).toFixed(1));
+      setMinVal(lo);
+      setMaxVal(hi);
+      setTableText(`${lo}, ${analysis.document.project.dt_min}, ${hi}`);
+    } else if (k === "pair_tt" || k === "pair_tmcp") {
+      setMinVal(-15);
+      setMaxVal(15);
+      setNumPts(13);
+      setTableText("-15, -10, -5, 0, 5, 10, 15");
+    } else if (k.startsWith("ts:")) {
+      const s = streams.find((x) => x.id === Number(k.slice(3)));
+      if (s) {
+        const ts = s.points[0]?.temperature ?? 100;
+        const lo = Number((ts - 15).toFixed(1));
+        const hi = Number((ts + 15).toFixed(1));
+        setMinVal(lo);
+        setMaxVal(hi);
+        setTableText(`${lo}, ${ts.toFixed(1)}, ${hi}`);
+      }
+    } else if (k.startsWith("cp:")) {
+      const s = streams.find((x) => x.id === Number(k.slice(3)));
+      if (s && s.points.length >= 2) {
+        const dt = Math.abs(s.points[0].temperature - s.points[s.points.length - 1].temperature);
+        const cp = dt > 1e-6 ? Math.abs(s.points[s.points.length - 1].enthalpy) / dt : 1;
+        const lo = Number((cp * 0.7).toFixed(3));
+        const hi = Number((cp * 1.3).toFixed(3));
+        setMinVal(lo);
+        setMaxVal(hi);
+        setTableText(`${lo}, ${cp.toFixed(3)}, ${hi}`);
+      }
     }
   };
 
+  const buildSweep = (): SweepValues => {
+    if (inputMode === "table") {
+      return { Table: parseNumericTable(tableText) };
+    }
+    return { Range: { min: minVal, max: maxVal, num_points: Math.max(2, Math.min(150, numPts)) } };
+  };
+
+  const handleRun = async () => {
+    setErr(null);
+    setRunning(true);
+    try {
+      const sweep = buildSweep();
+      if (mode === "target") {
+        let param: SensitivityParameter = "DtMin";
+        if (paramKey.startsWith("ts:")) {
+          param = { StreamSupplyTemp: { stream_id: Number(paramKey.slice(3)) } };
+        } else if (paramKey.startsWith("cp:")) {
+          param = { StreamMcp: { stream_id: Number(paramKey.slice(3)) } };
+        }
+        const r = await runSensitivitySweep(analysis.document, param, sweep);
+        setTargetRes(r);
+      } else {
+        let param: NetworkSensitivityParameter = "DtMin";
+        if (paramKey.startsWith("ts:")) {
+          param = { StreamSupplyTemp: { stream_id: Number(paramKey.slice(3)) } };
+        } else if (paramKey.startsWith("cp:")) {
+          param = { StreamMcp: { stream_id: Number(paramKey.slice(3)) } };
+        } else if (paramKey === "pair_tt") {
+          param = { TempTempPct: { stream_id_1: pairStream1, stream_id_2: pairStream2 } };
+        } else if (paramKey === "pair_tmcp") {
+          param = { TempMcpPct: { temp_stream_id: pairStream1, mcp_stream_id: pairStream2 } };
+        }
+        const seq = parseSequenceIds(seqText);
+        const r = await runNetworkSensitivity(analysis.document, param, sweep, {}, seq);
+        setNetRes(r);
+        if (r.points[0]?.exchangers.length && !r.points[0].exchangers.some((e) => e.exchanger_id === trackedHxId)) {
+          setTrackedHxId(r.points[0].exchangers[0].exchanger_id);
+        }
+      }
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleSingleUaRating = async () => {
+    setErr(null);
+    setRunning(true);
+    try {
+      const seq = parseSequenceIds(seqText);
+      const snap = await simulateFixedUa(analysis.document, {}, seq);
+      setUaSnapshot(snap);
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const trackedHxSeries = useMemo(() => {
+    if (!netRes || netRes.points.length === 0) return null;
+    const sample = netRes.points[0].exchangers.find((e) => e.exchanger_id === trackedHxId)
+      ?? netRes.points[0].exchangers[0];
+    if (!sample) return null;
+    return {
+      name: `#${sample.exchanger_id} ${sample.name}`,
+      tHotOut: netRes.points.map((p) => {
+        const ex = p.exchangers.find((e) => e.exchanger_id === sample.exchanger_id);
+        return { x: p.param_value, y: ex?.t_hot_out ?? 0 };
+      }),
+      tColdOut: netRes.points.map((p) => {
+        const ex = p.exchangers.find((e) => e.exchanger_id === sample.exchanger_id);
+        return { x: p.param_value, y: ex?.t_cold_out ?? 0 };
+      }),
+      minApproach: netRes.points.map((p) => ({ x: p.param_value, y: p.min_approach_k })),
+      crossovers: netRes.points.filter((p) => p.has_crossover).length,
+    };
+  }, [netRes, trackedHxId]);
+
   return (
     <div className="p-3 h-full overflow-auto flex flex-col gap-3">
-      {/* Parametric Sensitivity Runner */}
+      {/* Mode Switcher & Parametric Sensitivity Controls */}
       <div
-        className="border rounded-sm p-2.5 flex flex-wrap items-center gap-2 text-[11.5px]"
+        className="border rounded-sm p-2.5 flex flex-col gap-2 text-[11.5px]"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
       >
-        <span className="font-semibold">Параметр:</span>
-        <select
-          className="cad-input"
-          value={paramKey}
-          onChange={(e) => {
-            const k = e.target.value;
-            setParamKey(k);
-            if (k === "dt_min") {
-              setMinVal(Math.max(2, analysis.document.project.dt_min * 0.5));
-              setMaxVal(analysis.document.project.dt_min * 1.8);
-            } else if (k.startsWith("ts:")) {
-              const s = streams.find((x) => x.id === Number(k.slice(3)));
-              if (s) {
-                const ts = s.points[0]?.temperature ?? 100;
-                setMinVal(Number((ts - 15).toFixed(1)));
-                setMaxVal(Number((ts + 15).toFixed(1)));
-              }
-            } else if (k.startsWith("cp:")) {
-              const s = streams.find((x) => x.id === Number(k.slice(3)));
-              if (s && s.points.length >= 2) {
-                const dt = Math.abs(s.points[0].temperature - s.points[s.points.length - 1].temperature);
-                const cp = dt > 1e-6 ? Math.abs(s.points[s.points.length - 1].enthalpy) / dt : 1;
-                setMinVal(Number((cp * 0.7).toFixed(3)));
-                setMaxVal(Number((cp * 1.3).toFixed(3)));
-              }
-            }
-          }}
-        >
-          <option value="dt_min">ΔT_min (глобальная)</option>
-          {streams.map((s) => (
-            <React.Fragment key={s.id}>
-              <option value={`ts:${s.id}`}>Поток S{s.id} ({s.name || "без имени"}) — T_s</option>
-              {!s.is_phase_change && (
-                <option value={`cp:${s.id}`}>Поток S{s.id} ({s.name || "без имени"}) — m·cp</option>
-              )}
-            </React.Fragment>
-          ))}
-        </select>
-        <span>От</span>
-        <input type="number" className="cad-input w-20 num" value={minVal} onChange={(e) => setMinVal(Number(e.target.value))} />
-        <span>до</span>
-        <input type="number" className="cad-input w-20 num" value={maxVal} onChange={(e) => setMaxVal(Number(e.target.value))} />
-        <span>Точек</span>
-        <input type="number" className="cad-input w-14 num" value={numPts} onChange={(e) => setNumPts(Number(e.target.value))} />
-        <button className="cad-btn cad-btn-primary" onClick={handleRun}>
-          <Play size={12} /> Запустить анализ
-        </button>
-        {err && <span style={{ color: "var(--danger)" }}>{err}</span>}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b" style={{ borderColor: "var(--border-subtle)" }}>
+          <div className="flex items-center gap-1">
+            <button
+              className={`cad-btn ${mode === "target" ? "cad-btn-primary" : ""}`}
+              onClick={() => {
+                setMode("target");
+                if (paramKey === "pair_tt" || paramKey === "pair_tmcp") applyParamDefaults("dt_min");
+              }}
+            >
+              Целевые показатели (Pinch Targets)
+            </button>
+            <button
+              className={`cad-btn ${mode === "network" ? "cad-btn-primary" : ""}`}
+              onClick={() => setMode("network")}
+            >
+              Поверочная симуляция сети (Фикс. UA)
+            </button>
+          </div>
+          <div className="flex items-center gap-2 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input type="radio" checked={inputMode === "range"} onChange={() => setInputMode("range")} />
+              Диапазон (2..150)
+            </label>
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input type="radio" checked={inputMode === "table"} onChange={() => setInputMode("table")} />
+              Таблица значений
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold">Параметр:</span>
+          <select
+            className="cad-input"
+            value={paramKey}
+            onChange={(e) => applyParamDefaults(e.target.value)}
+          >
+            <option value="dt_min">ΔT_min (глобальная)</option>
+            {mode === "network" && streams.length >= 2 && (
+              <>
+                <option value="pair_tt">Парный T/T (% / %) — два потока T_s</option>
+                <option value="pair_tmcp">Парный T/m·cp (% / %) — T_s и m·cp</option>
+              </>
+            )}
+            {streams.map((s) => (
+              <React.Fragment key={s.id}>
+                <option value={`ts:${s.id}`}>Поток S{s.id} ({s.name || "без имени"}) — T_s</option>
+                {!s.is_phase_change && (
+                  <option value={`cp:${s.id}`}>Поток S{s.id} ({s.name || "без имени"}) — m·cp</option>
+                )}
+              </React.Fragment>
+            ))}
+          </select>
+
+          {mode === "network" && (paramKey === "pair_tt" || paramKey === "pair_tmcp") && (
+            <>
+              <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                {paramKey === "pair_tt" ? "Поток 1 (T_s):" : "T_s потока:"}
+              </span>
+              <select
+                className="cad-input"
+                value={pairStream1}
+                onChange={(e) => setPairStream1(Number(e.target.value))}
+              >
+                {streams.map((s) => (
+                  <option key={s.id} value={s.id}>S{s.id} ({s.name || "без имени"})</option>
+                ))}
+              </select>
+              <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                {paramKey === "pair_tt" ? "Поток 2 (T_s):" : "m·cp потока:"}
+              </span>
+              <select
+                className="cad-input"
+                value={pairStream2}
+                onChange={(e) => setPairStream2(Number(e.target.value))}
+              >
+                {streams.map((s) => (
+                  <option key={s.id} value={s.id}>S{s.id} ({s.name || "без имени"})</option>
+                ))}
+              </select>
+            </>
+          )}
+
+          {inputMode === "range" ? (
+            <>
+              <span>От</span>
+              <input type="number" className="cad-input w-20 num" value={minVal} onChange={(e) => setMinVal(Number(e.target.value))} />
+              <span>до</span>
+              <input type="number" className="cad-input w-20 num" value={maxVal} onChange={(e) => setMaxVal(Number(e.target.value))} />
+              {(paramKey === "pair_tt" || paramKey === "pair_tmcp") && <span>%</span>}
+              <span>Точек</span>
+              <input type="number" min={2} max={150} className="cad-input w-14 num" value={numPts} onChange={(e) => setNumPts(Number(e.target.value))} />
+            </>
+          ) : (
+            <>
+              <span>Значения:</span>
+              <input
+                type="text"
+                className="cad-input w-56 num"
+                placeholder="напр. 5, 10, 15, 25"
+                value={tableText}
+                onChange={(e) => setTableText(e.target.value)}
+              />
+            </>
+          )}
+
+          {mode === "network" && (
+            <>
+              <span title="Необязательный порядок расчёта ТО по ID через запятую (пусто = авто топология)">
+                Порядок ТО:
+              </span>
+              <input
+                type="text"
+                className="cad-input w-28 num"
+                placeholder="авто"
+                value={seqText}
+                onChange={(e) => setSeqText(e.target.value)}
+              />
+            </>
+          )}
+
+          <button className="cad-btn cad-btn-primary" disabled={running} onClick={handleRun}>
+            <Play size={12} /> {mode === "target" ? "Запустить анализ" : "Запустить скан (Фикс. UA)"}
+          </button>
+
+          {mode === "network" && (
+            <button
+              className="cad-btn"
+              disabled={running || exchangers.length === 0}
+              onClick={handleSingleUaRating}
+              title="Рассчитать текущую сеть в поверочном режиме (FUN_004265d0) при фиксированном UA"
+            >
+              Поверочный снимок (Фикс. UA)
+            </button>
+          )}
+
+          {err && <span style={{ color: "var(--danger)" }}>{err}</span>}
+        </div>
       </div>
 
-      {res && (
+      {/* Target Sensitivity Charts */}
+      {mode === "target" && targetRes && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <ScientificChart
-            title={`Чувствительность энергетики: ${res.label}`}
-            subtitle={`Эластичность Q_H: ${res.elasticity_qh.toFixed(2)} %/% · Q_C: ${res.elasticity_qc.toFixed(2)} %/%`}
-            xLabel={res.label}
+            title={`Чувствительность энергетики: ${targetRes.label}`}
+            subtitle={`Эластичность Q_H: ${targetRes.elasticity_qh.toFixed(2)} %/% · Q_C: ${targetRes.elasticity_qc.toFixed(2)} %/%`}
+            xLabel={targetRes.label}
             yLabel="Утилиты (кВт)"
             height={250}
             exportFileName="sensitivity_energy"
             series={[
-              { id: "qh", name: "Q_H,min", color: "var(--hot)", points: res.points.map((p) => ({ x: p.param_value, y: p.q_hot_min })) },
-              { id: "qc", name: "Q_C,min", color: "var(--cold)", points: res.points.map((p) => ({ x: p.param_value, y: p.q_cold_min })) },
+              { id: "qh", name: "Q_H,min", color: "var(--hot)", points: targetRes.points.map((p) => ({ x: p.param_value, y: p.q_hot_min })) },
+              { id: "qc", name: "Q_C,min", color: "var(--cold)", points: targetRes.points.map((p) => ({ x: p.param_value, y: p.q_cold_min })) },
             ]}
           />
           <ScientificChart
-            title={`Чувствительность полных затрат TAC: ${res.label}`}
-            subtitle={`Эластичность TAC: ${res.elasticity_tac.toFixed(2)} %/%`}
-            xLabel={res.label}
+            title={`Чувствительность полных затрат TAC: ${targetRes.label}`}
+            subtitle={`Эластичность TAC: ${targetRes.elasticity_tac.toFixed(2)} %/%`}
+            xLabel={targetRes.label}
             yLabel="TAC ($/год)"
             height={250}
             exportFileName="sensitivity_tac"
             series={[
-              { id: "tac", name: "TAC", color: "var(--accent)", points: res.points.map((p) => ({ x: p.param_value, y: p.total_annual_cost })) },
+              { id: "tac", name: "TAC", color: "var(--accent)", points: targetRes.points.map((p) => ({ x: p.param_value, y: p.total_annual_cost })) },
             ]}
           />
+        </div>
+      )}
+
+      {/* Fixed-UA Network Sensitivity Charts */}
+      {mode === "network" && netRes && (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            <ScientificChart
+              title={`Сеть (Фикс. UA): Утилиты и рекуперация — ${netRes.label}`}
+              subtitle={`Порядок: [${netRes.calc_sequence.map((id) => `#${id}`).join(" → ")}] · Эласт. Q_рек: ${netRes.elasticity_q_recup.toFixed(2)} %/% · Q_H: ${netRes.elasticity_qh_net.toFixed(2)} %/%`}
+              xLabel={`${netRes.label} (${netRes.x_unit})`}
+              yLabel="Мощность (кВт)"
+              height={260}
+              exportFileName="network_sensitivity_duties"
+              series={[
+                { id: "qrec", name: "Q_рек (сеть)", color: "var(--pinch)", points: netRes.points.map((p) => ({ x: p.param_value, y: p.q_recuperated })) },
+                { id: "qh_net", name: "Q_H (сеть)", color: "var(--hot)", points: netRes.points.map((p) => ({ x: p.param_value, y: p.q_hot_network })) },
+                { id: "qc_net", name: "Q_C (сеть)", color: "var(--cold)", points: netRes.points.map((p) => ({ x: p.param_value, y: p.q_cold_network })) },
+                { id: "qh_tgt", name: "Q_H,min (таргет)", color: "var(--hot)", dashed: true, points: netRes.points.map((p) => ({ x: p.param_value, y: p.q_hot_target })) },
+              ]}
+            />
+            {trackedHxSeries && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[11px] px-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold">Отслеживаемый ТО:</span>
+                    <select
+                      className="cad-input"
+                      value={trackedHxId}
+                      onChange={(e) => setTrackedHxId(Number(e.target.value))}
+                    >
+                      {netRes.points[0]?.exchangers.map((e) => (
+                        <option key={e.exchanger_id} value={e.exchanger_id}>
+                          ТО #{e.exchanger_id} ({e.name})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {trackedHxSeries.crossovers > 0 && (
+                    <span className="font-semibold" style={{ color: "var(--danger)" }}>
+                      ⚠ Темп. пересечение в {trackedHxSeries.crossovers} точк.
+                    </span>
+                  )}
+                </div>
+                <ScientificChart
+                  title={`Выходные температуры ${trackedHxSeries.name} и min ΔT сети`}
+                  subtitle={`Фиксированный UA · Эластичность TAC: ${netRes.elasticity_tac.toFixed(2)} %/%`}
+                  xLabel={`${netRes.label} (${netRes.x_unit})`}
+                  yLabel={`Температура / ΔT (${uT})`}
+                  height={232}
+                  exportFileName="network_sensitivity_temps"
+                  series={[
+                    { id: "tho", name: "T_h,out", color: "var(--hot)", points: trackedHxSeries.tHotOut },
+                    { id: "tco", name: "T_c,out", color: "var(--cold)", points: trackedHxSeries.tColdOut },
+                    { id: "mindt", name: "min ΔT сети", color: "var(--accent)", dashed: true, points: trackedHxSeries.minApproach },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Single-Point Fixed-UA Rating Snapshot Table */}
+      {mode === "network" && uaSnapshot && (
+        <div
+          className="border rounded-sm overflow-auto"
+          style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+        >
+          <div
+            className="px-2.5 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+            style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+          >
+            <span className="font-semibold">
+              Поверочный расчёт сети (Фикс. UA — FUN_004265d0) · Порядок: [{uaSnapshot.calc_sequence.map((id) => `#${id}`).join(" → ")}]
+            </span>
+            <span className="num text-[11px]" style={{ color: uaSnapshot.converged ? "var(--ok)" : "var(--danger)" }}>
+              {uaSnapshot.converged ? "Сходимость OK" : "Не сошлось"} · проходов: {uaSnapshot.outer_iterations} · невязка: {uaSnapshot.max_temp_residual.toExponential(2)} K · min ΔT = {uaSnapshot.min_approach_k.toFixed(2)} K
+            </span>
+          </div>
+          <table className="cad-table">
+            <thead>
+              <tr>
+                <th>ТО</th>
+                <th className="text-right">UA (кВт/K)</th>
+                <th className="text-right">Q (кВт)</th>
+                <th className="text-right">T_h,in → T_h,out ({uT})</th>
+                <th className="text-right">T_c,in → T_c,out ({uT})</th>
+                <th className="text-right">LMTD (K)</th>
+                <th className="text-right">F_T</th>
+                <th className="text-right">min ΔT (K)</th>
+                <th className="text-right">Итер.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {uaSnapshot.exchangers.map((e) => (
+                <tr key={e.id}>
+                  <td className="font-semibold">#{e.id} {e.name}</td>
+                  <td className="text-right num">{e.ua_kw_per_k.toFixed(3)}</td>
+                  <td className="text-right num">{e.duty.toFixed(2)}</td>
+                  <td className="text-right num">{e.t_hot_in.toFixed(2)} → {e.t_hot_out.toFixed(2)}</td>
+                  <td className="text-right num">{e.t_cold_in.toFixed(2)} → {e.t_cold_out.toFixed(2)}</td>
+                  <td className="text-right num">{e.lmtd.toFixed(2)}</td>
+                  <td className="text-right num">{e.ft_factor.toFixed(3)}</td>
+                  <td className="text-right num" style={{ color: e.min_approach <= 0 ? "var(--danger)" : undefined }}>
+                    {e.min_approach.toFixed(2)}
+                  </td>
+                  <td className="text-right num">{e.iterations}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
