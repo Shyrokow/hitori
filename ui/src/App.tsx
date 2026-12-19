@@ -239,6 +239,19 @@ export function App() {
   const [optimizing, setOptimizing] = useState(false);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
 
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(225);
@@ -391,10 +404,11 @@ export function App() {
       setHighlightedLoop(null);
       setHighlightedPath(null);
       setDirty(true);
+      showToast("↩ Отменено");
     } catch (err) {
       setErrorMsg(`Ошибка отмены: ${String(err)}`);
     }
-  }, [analysis, undoStack]);
+  }, [analysis, undoStack, showToast]);
 
   const handleRedo = useCallback(async () => {
     if (!analysis || redoStack.length === 0) return;
@@ -407,10 +421,11 @@ export function App() {
       setAnalysis(res);
       setDtInput(String(Number(res.document.project.dt_min.toFixed(2))));
       setDirty(true);
+      showToast("↪ Повторено");
     } catch (err) {
       setErrorMsg(`Ошибка повтора: ${String(err)}`);
     }
-  }, [analysis, redoStack]);
+  }, [analysis, redoStack, showToast]);
 
   // File operations
   const loadFreshAnalysis = (res: WorkspaceAnalysis, filePath: string | null) => {
@@ -509,7 +524,7 @@ export function App() {
     }
   }, []);
 
-  const handleSaveProject = useCallback(async () => {
+  const handleSaveProjectAs = useCallback(async () => {
     if (!analysis) return;
     try {
       const path = await pickSaveProjectFile(analysis.document.title || "project");
@@ -523,10 +538,34 @@ export function App() {
       } catch {
         // ignore
       }
+      const base = path.split(/[\\/]/).pop() ?? path;
+      showToast(`✓ Сохранено: ${base}`);
     } catch (err) {
       setErrorMsg(`Ошибка сохранения: ${String(err)}`);
     }
-  }, [analysis]);
+  }, [analysis, showToast]);
+
+  const handleSaveProject = useCallback(async () => {
+    if (!analysis) return;
+    if (currentFilePath && currentFilePath.toLowerCase().endsWith(".json")) {
+      try {
+        await saveJsonFile(currentFilePath, analysis.document);
+        setDirty(false);
+        setRecoveryDraft(null);
+        try {
+          localStorage.removeItem(AUTOSAVE_DOC_KEY);
+        } catch {
+          // ignore
+        }
+        const base = currentFilePath.split(/[\\/]/).pop() ?? currentFilePath;
+        showToast(`✓ Сохранено: ${base}`);
+      } catch (err) {
+        setErrorMsg(`Ошибка сохранения: ${String(err)}`);
+      }
+      return;
+    }
+    await handleSaveProjectAs();
+  }, [analysis, currentFilePath, handleSaveProjectAs, showToast]);
 
   const handleExportInt = useCallback(async () => {
     if (!analysis) return;
@@ -534,10 +573,12 @@ export function App() {
       const path = await pickExportIntFile(analysis.document.title || "project");
       if (!path) return;
       await exportIntFile(path, analysis.document);
+      const base = path.split(/[\\/]/).pop() ?? path;
+      showToast(`✓ Экспорт .int: ${base}`);
     } catch (err) {
       setErrorMsg(`Ошибка экспорта в .int: ${String(err)}`);
     }
-  }, [analysis]);
+  }, [analysis, showToast]);
 
   // Quick ΔTmin apply & 1-click optimizer
   const handleApplyDtMin = useCallback(() => {
@@ -758,18 +799,65 @@ export function App() {
     [handleUpdateDocument]
   );
 
-  // Global keyboard shortcuts (HINT-compatible + modern CAD)
+  const handleDeleteSelected = useCallback(() => {
+    if (!analysis || selected.kind === "none") return;
+    if (selected.kind === "exchanger") {
+      void handleRemoveExchanger(selected.id);
+      showToast(`Удалён ТО #${selected.id} (Ctrl+Z — отмена)`);
+      return;
+    }
+    if (selected.kind === "stream") {
+      const sid = selected.id;
+      handleUpdateDocument((d) => ({
+        ...d,
+        project: {
+          ...d.project,
+          streams: d.project.streams.filter((s) => s.id !== sid),
+        },
+        splits: d.splits.filter((sp) => sp.stream_id !== sid),
+        exchangers: d.exchangers.filter(
+          (ex) =>
+            !(
+              ("ProcessStream" in ex.hot && ex.hot.ProcessStream.stream_id === sid) ||
+              ("ProcessStream" in ex.cold && ex.cold.ProcessStream.stream_id === sid)
+            )
+        ),
+      }));
+      setSelected({ kind: "none" });
+      showToast(`Удалён поток S${sid} (Ctrl+Z — отмена)`);
+      return;
+    }
+    if (selected.kind === "utility") {
+      const uid = selected.id;
+      handleUpdateDocument((d) => ({
+        ...d,
+        utilities: d.utilities.filter((u) => u.id !== uid),
+        exchangers: d.exchangers.filter(
+          (ex) =>
+            !(
+              ("Utility" in ex.hot && ex.hot.Utility.utility_id === uid) ||
+              ("Utility" in ex.cold && ex.cold.Utility.utility_id === uid)
+            )
+        ),
+      }));
+      setSelected({ kind: "none" });
+      showToast(`Удалена утилита U${uid} (Ctrl+Z — отмена)`);
+    }
+  }, [analysis, selected, handleRemoveExchanger, handleUpdateDocument, showToast]);
+
+  // Global keyboard shortcuts (layout-independent via `e.code` — works identically in RU and EN!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const isEditing =
+      const isEditing = Boolean(
         target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable);
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+      );
 
-      if (e.key === "Escape") {
+      if (e.code === "Escape" || e.key === "Escape") {
         setOpenMenu(null);
         setModal({ kind: "none" });
         setToolMode("select");
@@ -779,68 +867,104 @@ export function App() {
       }
 
       const mod = e.ctrlKey || e.metaKey;
+      const code = e.code;
+
       if (mod && !e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === "z" && !e.shiftKey) {
+        // File operations work even while focused on an input!
+        if (code === "KeyS") {
+          e.preventDefault();
+          if (e.shiftKey) {
+            void handleSaveProjectAs();
+          } else {
+            void handleSaveProject();
+          }
+          return;
+        }
+        if (code === "KeyN") {
+          e.preventDefault();
+          setModal({ kind: "newProject" });
+          return;
+        }
+        if (code === "KeyO") {
+          e.preventDefault();
+          void handleOpenFile();
+          return;
+        }
+        if (code === "KeyP") {
+          e.preventDefault();
+          window.print();
+          return;
+        }
+        if (code === "KeyE" && e.shiftKey) {
+          e.preventDefault();
+          void handleExportInt();
+          return;
+        }
+
+        // Undo / Redo (when not typing inside a text field)
+        if (code === "KeyZ" && !e.shiftKey) {
           if (!isEditing) {
             e.preventDefault();
             void handleUndo();
           }
           return;
         }
-        if (k === "y" || (k === "z" && e.shiftKey)) {
+        if (code === "KeyY" || (code === "KeyZ" && e.shiftKey)) {
           if (!isEditing) {
             e.preventDefault();
             void handleRedo();
           }
           return;
         }
-        if (k === "s") {
-          e.preventDefault();
-          void handleSaveProject();
-          return;
+
+        // Authoring & View shortcuts (when not typing inside a text field)
+        if (!isEditing) {
+          if (code === "KeyD") {
+            e.preventDefault();
+            setModal({ kind: "streamEditor", streamId: null, initialIsHot: true });
+            return;
+          }
+          if (code === "KeyH") {
+            e.preventDefault();
+            setModal({ kind: "exchangerSpec", exchangerId: null });
+            return;
+          }
+          if (code === "KeyT") {
+            e.preventDefault();
+            setActiveTab("grid");
+            return;
+          }
+          if (code === "KeyM") {
+            e.preventDefault();
+            setActiveTab("cascade");
+            return;
+          }
+          if (code === "KeyE" && !e.shiftKey) {
+            e.preventDefault();
+            setActiveTab("exergy");
+            return;
+          }
         }
-        if (k === "n") {
+      }
+
+      // Delete selected stream / exchanger / utility
+      if (!isEditing && !mod && !e.altKey && (code === "Delete" || code === "Backspace")) {
+        if (modal.kind === "none" && selected.kind !== "none") {
           e.preventDefault();
-          setModal({ kind: "newProject" });
-          return;
-        }
-        if (k === "o") {
-          e.preventDefault();
-          void handleOpenFile();
-          return;
-        }
-        if (k === "p") {
-          e.preventDefault();
-          window.print();
-          return;
-        }
-        if (k === "t" && !isEditing) {
-          e.preventDefault();
-          setActiveTab("grid");
-          return;
-        }
-        if (k === "m" && !isEditing) {
-          e.preventDefault();
-          setActiveTab("cascade");
-          return;
-        }
-        if (k === "e" && !isEditing) {
-          e.preventDefault();
-          setActiveTab("exergy");
+          handleDeleteSelected();
           return;
         }
       }
 
+      // Shift-only view shortcuts (HINT parity)
       if (!isEditing && e.shiftKey && !mod && !e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === "c") {
+        if (code === "KeyC") {
           e.preventDefault();
           setActiveTab("composite");
-        } else if (k === "g") {
+        } else if (code === "KeyG") {
           e.preventDefault();
           setActiveTab("gcc");
-        } else if (k === "m") {
+        } else if (code === "KeyM") {
           e.preventDefault();
           setShowUtilitiesOnGrid((v) => !v);
         }
@@ -848,7 +972,17 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, handleSaveProject, handleOpenFile]);
+  }, [
+    handleUndo,
+    handleRedo,
+    handleSaveProject,
+    handleSaveProjectAs,
+    handleOpenFile,
+    handleExportInt,
+    handleDeleteSelected,
+    modal.kind,
+    selected.kind,
+  ]);
 
   // Bottom dock vertical resize drag
   const onStartBottomDrag = (e: React.MouseEvent) => {
@@ -909,6 +1043,14 @@ export function App() {
             onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
             onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
             onRemoveExchanger={(exchangerId) => void handleRemoveExchanger(exchangerId)}
+            onMoveExchangerX={(exchangerId, diagramX) => {
+              handleUpdateDocument((d) => ({
+                ...d,
+                exchangers: d.exchangers.map((ex) =>
+                  ex.id === exchangerId ? { ...ex, diagram_x: diagramX } : ex
+                ),
+              }));
+            }}
             onRemoveStream={(streamId) => {
               handleUpdateDocument((d) => ({
                 ...d,
@@ -1058,8 +1200,9 @@ export function App() {
               <MenuItem label="Новый демо-проект (4 потока)" onClick={() => void handleNewDemo()} />
               <MenuDivider />
               <MenuItem label="Открыть (.int / .hitori.json / .hint.json)…" shortcut="Ctrl+O" onClick={() => void handleOpenFile()} />
-              <MenuItem label="Сохранить проект (.hitori.json)…" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
-              <MenuItem label="Экспорт в HINT 2.2 (*.int)…" disabled={!analysis} onClick={() => void handleExportInt()} />
+              <MenuItem label="Сохранить проект" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
+              <MenuItem label="Сохранить проект как…" shortcut="Ctrl+Shift+S" disabled={!analysis} onClick={() => void handleSaveProjectAs()} />
+              <MenuItem label="Экспорт в HINT 2.2 (*.int)…" shortcut="Ctrl+Shift+E" disabled={!analysis} onClick={() => void handleExportInt()} />
               <MenuDivider />
               <MenuItem label="Инженерный отчёт (HTML / MD)…" disabled={!analysis} onClick={() => setModal({ kind: "report" })} />
               <MenuItem label="Печать текущей схемы / графика…" shortcut="Ctrl+P" disabled={!analysis} onClick={() => window.print()} />
@@ -1127,6 +1270,7 @@ export function App() {
             <>
               <MenuItem
                 label="Добавить поток (мастер ввода)…"
+                shortcut="Ctrl+D"
                 disabled={!doc}
                 onClick={() => setModal({ kind: "streamEditor", streamId: null, initialIsHot: true })}
               />
@@ -1153,6 +1297,7 @@ export function App() {
             <>
               <MenuItem
                 label="Новый теплообменник (Спецификация HINT Dialog 138)…"
+                shortcut="Ctrl+H"
                 disabled={!analysis}
                 onClick={() => setModal({ kind: "exchangerSpec", exchangerId: null })}
               />
@@ -1215,7 +1360,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v0.3.3 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.3.4 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1683,12 +1828,20 @@ export function App() {
                 : "✓ Без переноса через пинч"}
             </span>
           )}
+          {toastMsg && (
+            <span
+              className="px-2 py-0.5 rounded-xs font-semibold"
+              style={{ background: "var(--recovery-soft)", color: "var(--recovery)" }}
+            >
+              {toastMsg}
+            </span>
+          )}
           {lastAutosaveAt && (
             <span style={{ color: "var(--text-muted)" }} title="Последнее автосохранение в локальный буфер">
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.3</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.4</span>
         </div>
       </div>
 
@@ -1808,7 +1961,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.3.3 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.3.4 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -1816,7 +1969,7 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori v0.3.3</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b>Hitori v0.3.4</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN), обеспечивающая полный паритет с <b>HINT 2.2</b> (Universidad de
                 Valladolid) и расширенная на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
               </p>
@@ -1824,14 +1977,16 @@ export function App() {
                 {[
                   ["Ctrl + N", "Создать новый проект с нуля"],
                   ["Ctrl + O", "Открыть .int / .hitori.json"],
-                  ["Ctrl + S", "Сохранить проект (.hitori.json)"],
-                  ["Ctrl + P", "Печать схемы / графика"],
+                  ["Ctrl + S / Ctrl+Shift+S", "Сохранить / Сохранить как…"],
+                  ["Ctrl + Shift + E", "Экспорт в HINT 2.2 (*.int)"],
                   ["Ctrl + Z / Ctrl + Y", "Отменить / Повторить"],
-                  ["Ctrl + T", "Сетка теплообменников (Grid)"],
+                  ["Ctrl + D / Ctrl + H", "Новый поток / Новый ТО"],
+                  ["Del / Backspace", "Удалить выбранный поток / ТО"],
+                  ["Перетаскивание ТО", "Двигать ТО влево/вправо по потоку"],
                   ["Shift + Клик по ТО", "Ручной выбор петли / пути (±ΔQ)"],
-                  ["ПКМ на диаграмме", "Контекстное меню потока / ТО / утилиты"],
+                  ["Ctrl + + / − / 0", "Масштаб сетки (+ / − / 100%)"],
+                  ["Ctrl + P / Esc", "Печать / закрыть окно"],
                   ["Shift + C / Shift + G", "Составные кривые / БСК (GCC)"],
-                  ["Ctrl + M / Ctrl + E", "Каскад (PTA) / Эксергия"],
                 ].map(([key, desc]) => (
                   <div
                     key={key}

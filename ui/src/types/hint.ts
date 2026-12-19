@@ -234,6 +234,7 @@ export interface HeatExchanger {
   spec?: ParametricExchangerSpec | null;
   cost_spec?: CostCorrelationSpec | null;
   is_solved?: boolean;
+  diagram_x?: number | null;
 }
 
 export interface AnalysisSettings {
