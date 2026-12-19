@@ -12,9 +12,9 @@ use hint_core::exergy::{analyze_exergy, ExergyAnalysisResult};
 use hint_core::expr::{sample_stream_formula, FormulaMode};
 use hint_core::feasibility::{analyze_feasibility, FeasibilityReport};
 use hint_core::hen::{
-    DfpExchangerSegment, ExchangerProfilePoint, ExchangerSide, ExchangerSpec, HeatExchanger,
-    HenIssue, NetworkEvaluation, ParametricExchangerSpec, RemainingProblemResult, StreamSplit,
-    Utility,
+    DfpExchangerSegment, ExchangerProfilePoint, ExchangerSide, ExchangerSpec,
+    FixedUaSimulationResult, HeatExchanger, HenIssue, NetworkEvaluation, ParametricExchangerSpec,
+    RemainingProblemResult, StreamSplit, Utility,
 };
 use hint_core::legacy_int::{load_int_workspace, save_int_file};
 use hint_core::loops::{
@@ -27,7 +27,9 @@ use hint_core::pinch::{analyze_pinch, PinchResult};
 use hint_core::report::{generate_html_report, generate_markdown_report, ReportSections};
 use hint_core::retrofit::{analyze_retrofit, RetrofitAnalysisResult};
 use hint_core::sensitivity::{
-    analyze_plus_minus, run_sensitivity, PlusMinusHint, SensitivityParameter, SensitivityResult,
+    analyze_plus_minus, run_network_sensitivity, run_sensitivity, run_sensitivity_with_sweep,
+    NetworkSensitivityParameter, NetworkSensitivityResult, PlusMinusHint, SensitivityParameter,
+    SensitivityResult, SweepValues,
 };
 use hint_core::targeting::{
     compute_area_and_shell_target, evaluate_targets_with_settings, optimize_dt_min_with_settings,
@@ -737,6 +739,81 @@ fn run_sensitivity_cmd(
 }
 
 #[tauri::command]
+fn run_sensitivity_sweep_cmd(
+    document: WorkspaceDocument,
+    parameter: SensitivityParameter,
+    sweep: SweepValues,
+) -> Result<SensitivityResult, String> {
+    let active_streams = document.active_streams();
+    run_sensitivity_with_sweep(
+        &active_streams,
+        document.project.dt_min,
+        &document.cost_model,
+        &document.settings,
+        parameter,
+        &sweep,
+    )
+}
+
+#[tauri::command]
+fn simulate_fixed_ua_cmd(
+    document: WorkspaceDocument,
+    ua_overrides: HashMap<usize, f64>,
+    calc_sequence: Option<Vec<usize>>,
+) -> Result<FixedUaSimulationResult, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_placement =
+        fit_utilities_to_gcc(&pinch, &document.utilities);
+    let util_pinch_temps: Vec<f64> = util_placement
+        .utility_pinches
+        .iter()
+        .map(|p| p.t_shifted)
+        .collect();
+    let mut hen = document.to_hen();
+    let _ = hen.solve_network(&util_pinch_temps);
+    let (_sim_hen, res) = hen.simulate_fixed_ua(
+        &document.cost_model,
+        document.settings.annualization_mode,
+        &util_pinch_temps,
+        &ua_overrides,
+        calc_sequence.as_deref(),
+    )?;
+    Ok(res)
+}
+
+#[tauri::command]
+fn run_network_sensitivity_cmd(
+    document: WorkspaceDocument,
+    parameter: NetworkSensitivityParameter,
+    sweep: SweepValues,
+    ua_overrides: HashMap<usize, f64>,
+    calc_sequence: Option<Vec<usize>>,
+) -> Result<NetworkSensitivityResult, String> {
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let util_placement =
+        fit_utilities_to_gcc(&pinch, &document.utilities);
+    let util_pinch_temps: Vec<f64> = util_placement
+        .utility_pinches
+        .iter()
+        .map(|p| p.t_shifted)
+        .collect();
+    let mut hen = document.to_hen();
+    let _ = hen.solve_network(&util_pinch_temps);
+    run_network_sensitivity(
+        &hen,
+        &document.cost_model,
+        &document.settings,
+        &util_pinch_temps,
+        parameter,
+        &sweep,
+        &ua_overrides,
+        calc_sequence.as_deref(),
+    )
+}
+
+#[tauri::command]
 fn evaluate_furnace_cmd(
     q_hot_min: f64,
     t_adiabatic: f64,
@@ -815,6 +892,9 @@ pub fn run() {
             evaluate_enthalpy_formula_cmd,
             analyze_retrofit_cmd,
             run_sensitivity_cmd,
+            run_sensitivity_sweep_cmd,
+            simulate_fixed_ua_cmd,
+            run_network_sensitivity_cmd,
             evaluate_furnace_cmd,
             generate_report_cmd,
         ])
