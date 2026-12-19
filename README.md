@@ -29,7 +29,8 @@
 | :--- | :--- |
 | [docs/THEORY_DIGEST.md](docs/THEORY_DIGEST.md) | **Прикладная выжимка теории пинч-анализа** (Смит и др. 2000, PinchTech, Kemper 2009, парогенератор НПЗ): все формулы, алгоритмы, таблицы $\Delta T_{\min}$, секции 1–2, DFP, RPA, Эксергия, Реконструкция и Сетевой пинч |
 | [docs/HINT_ORIGINAL_SPEC.md](docs/HINT_ORIGINAL_SPEC.md) | **Полный аудит оригинала HINT 2.2 (`IntEn.exe`):** 11 меню, 87 диалогов, 10 корреляций `Nu`/`h`, 20 физсвойств, 22 типа ТО, Lang Factor, фикс запуска `IntEn.exe` на Windows 11 и чек-лист Ghidra |
-| [docs/INT_FORMAT.md](docs/INT_FORMAT.md) | **Спецификация бинарного формата `.int` (v0.2):** истинный 212-байтный заголовок, записи потоков, 20 физсвойств, блок утилиты и теплообменника |
+| [docs/GHIDRA_RE_REPORT.md](docs/GHIDRA_RE_REPORT.md) | **Отчёт полного реверс-инжиниринга `IntEn.exe` в Ghidra 12.2:** точная спецификация ТО (`Dialog 138` + решатель сети), интервальный сплит (`Dialogs 151/152` + DAG), точные 22 типа ТО / 33 материала / 6 давлений, формулы Бата/Холла и план переработки `Hitori` |
+| [docs/INT_FORMAT.md](docs/INT_FORMAT.md) | **Спецификация бинарного формата `.int` (v0.3, Ghidra-верифицировано):** полная байтовая карта всех 8 секций `CProyectoCascada::Serialize` (потоки, ТО, сплиты, шрифт, утилиты, зоны, сценарии) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Архитектура `Hitori` v2:** схема `hint-core` / `src-tauri` / `ui`, покрытие ядра, IPC-контракт и дорожная карта |
 | [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md) | **Спецификация интерфейса рабочей станции (UI/UX v2):** компоновка Desktop Workbench, тема «Engineering Paper», прямая работа на Grid Diagram и библиотека графиков |
 | [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md) | Краткая карта меню и ActiveX-замен оригинала |
