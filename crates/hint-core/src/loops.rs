@@ -619,12 +619,12 @@ pub fn apply_shift(
             .exchangers
             .iter_mut()
             .find(|e| e.id == step.exchanger_id)
-            .ok_or_else(|| format!("Exchanger {} not found", step.exchanger_id))?;
+            .ok_or_else(|| format!("Теплообменник #{} не найден", step.exchanger_id))?;
 
         let new_q = hx.duty + (step.sign as f64) * delta_q;
         if new_q < -1e-4 {
             return Err(format!(
-                "Shift ΔQ={delta_q:.2} kW makes exchanger '{}' duty negative ({new_q:.2} kW)",
+                "Сдвиг ΔQ = {delta_q:.2} кВт делает нагрузку ТО «{}» отрицательной ({new_q:.2} кВт)",
                 hx.name
             ));
         }

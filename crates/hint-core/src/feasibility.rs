@@ -156,7 +156,7 @@ fn eval_side(
                 (
                     false,
                     Some(format!(
-                        "Above pinch: N_H ({}) > N_C ({}) — split cold stream(s) to satisfy N_H <= N_C",
+                        "Выше пинча: N_H ({}) > N_C ({}) — расщепите холодный поток, чтобы выполнить N_H ≤ N_C",
                         hots.len(),
                         colds.len()
                     )),
@@ -170,7 +170,7 @@ fn eval_side(
                 (
                     false,
                     Some(format!(
-                        "Below pinch: N_H ({}) < N_C ({}) — split hot stream(s) to satisfy N_H >= N_C",
+                        "Ниже пинча: N_H ({}) < N_C ({}) — расщепите горячий поток, чтобы выполнить N_H ≥ N_C",
                         hots.len(),
                         colds.len()
                     )),
@@ -187,24 +187,24 @@ fn eval_side(
             let (feasible, reason) = match side {
                 PinchSide::Above => {
                     if cph <= cpc + EPS {
-                        (true, "CP_H <= CP_C satisfied above pinch".to_string())
+                        (true, "Выполнено правило CP_H ≤ CP_C выше пинча".to_string())
                     } else {
                         (
                             false,
                             format!(
-                                "Violates above-pinch rule: CP_H ({cph:.3}) > CP_C ({cpc:.3}) — split hot stream or match elsewhere"
+                                "Нарушено правило выше пинча: CP_H ({cph:.3}) > CP_C ({cpc:.3}) — расщепите горячий поток или выберите другую пару"
                             ),
                         )
                     }
                 }
                 PinchSide::Below => {
                     if cph + EPS >= cpc {
-                        (true, "CP_H >= CP_C satisfied below pinch".to_string())
+                        (true, "Выполнено правило CP_H ≥ CP_C ниже пинча".to_string())
                     } else {
                         (
                             false,
                             format!(
-                                "Violates below-pinch rule: CP_H ({cph:.3}) < CP_C ({cpc:.3}) — split cold stream or match elsewhere"
+                                "Нарушено правило ниже пинча: CP_H ({cph:.3}) < CP_C ({cpc:.3}) — расщепите холодный поток или выберите другую пару"
                             ),
                         )
                     }
