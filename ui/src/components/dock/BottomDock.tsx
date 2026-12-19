@@ -13,6 +13,7 @@ import {
 import { saveExportedText } from "../../api/tauriBridge";
 import {
   defaultPhysicalProps,
+  formatIssueCode,
   streamDh,
   streamKind,
   streamMcp,
@@ -833,7 +834,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   }}
                 >
                   <AlertTriangle size={13} className="shrink-0" />
-                  <span className="num font-bold shrink-0">[{iss.code}]</span>
+                  <span className="font-bold shrink-0" title={iss.code}>[{formatIssueCode(iss.code)}]</span>
                   <span>{iss.message}</span>
                 </button>
               ))

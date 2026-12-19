@@ -977,3 +977,24 @@ export function defaultPhysicalProps(): PhysicalProperties {
     plate_pitch: 0.05,
   };
 }
+
+const ISSUE_CODE_LABELS_RU: Record<string, string> = {
+  DT_MIN_VIOLATION: "Нарушение ΔT_min",
+  TEMP_CROSSOVER: "Температурное пересечение",
+  CROSS_PINCH_MATCH: "Перенос тепла через пинч",
+  COLD_UTILITY_ABOVE_PINCH: "Холодная утилита выше пинча",
+  HOT_UTILITY_BELOW_PINCH: "Горячая утилита ниже пинча",
+  UTILITY_PINCH_CROSS: "Перенос через утилитный пинч",
+  TEMP_OUT_OF_RANGE: "Выход за диапазон температур",
+  OVERLAPPING_INTERVALS: "Перекрытие интервалов",
+  OVER_ASSIGNED_DUTY: "Превышение нагрузки потока",
+  WRONG_STREAM_KIND: "Неверный тип потока",
+  INDETERMINATE_SPEC: "Неопределённая спецификация",
+  FT_INFEASIBLE: "Недостаточно корпусов 1–2",
+  CROSS_INTEGRITY_AREA: "Разные зоны целостности",
+};
+
+/** Maps internal Rust diagnostic codes to human-readable Russian labels. */
+export function formatIssueCode(code: string): string {
+  return ISSUE_CODE_LABELS_RU[code] ?? code;
+}

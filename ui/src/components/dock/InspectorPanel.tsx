@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Calculator, DollarSign, GitFork, Pencil, Plus, Sigma, SlidersHorizontal, Trash2, Wrench } from "lucide-react";
 import { evaluateEnthalpyFormula } from "../../api/tauriBridge";
 import {
+  formatIssueCode,
   streamDh,
   streamKind,
   streamMcp,
@@ -299,7 +300,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     color: iss.severity === "Error" ? "var(--danger)" : "var(--pinch)",
                   }}
                 >
-                  <b>{iss.code}:</b> {iss.message}
+                  <b title={iss.code}>{formatIssueCode(iss.code)}:</b> {iss.message}
                 </div>
               ))}
             </div>

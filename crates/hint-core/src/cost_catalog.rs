@@ -473,15 +473,15 @@ pub fn estimate_cost_correlation_detailed(
     let eq = equipment_catalog()
         .into_iter()
         .find(|e| e.id == equipment_id)
-        .ok_or_else(|| format!("Unknown equipment type '{equipment_id}'"))?;
+        .ok_or_else(|| format!("Неизвестный тип оборудования «{equipment_id}»"))?;
     let mat = material_catalog()
         .into_iter()
         .find(|m| m.id == material_id)
-        .ok_or_else(|| format!("Unknown material '{material_id}'"))?;
+        .ok_or_else(|| format!("Неизвестный материал «{material_id}»"))?;
     let pres = pressure_catalog()
         .into_iter()
         .find(|p| p.id == pressure_id)
-        .ok_or_else(|| format!("Unknown pressure rating '{pressure_id}'"))?;
+        .ok_or_else(|| format!("Неизвестный класс давления «{pressure_id}»"))?;
 
     let fm_effective = effective_material_factor(mat.hint_index, mat.factor, area_m2);
     let cepci_ratio = cepci_current.max(1.0) / CEPCI_1999_BASE;
@@ -522,15 +522,15 @@ pub fn estimate_cost_correlation_by_spec(
     let eq = equipment_catalog()
         .into_iter()
         .find(|e| e.hint_index == Some(spec.hx_type_index as usize))
-        .ok_or_else(|| format!("Unknown HINT equipment index {}", spec.hx_type_index))?;
+        .ok_or_else(|| format!("Неизвестный индекс типа ТО HINT: {}", spec.hx_type_index))?;
     let mat = material_catalog()
         .into_iter()
         .find(|m| m.hint_index == Some(spec.material_index as usize))
-        .ok_or_else(|| format!("Unknown HINT material index {}", spec.material_index))?;
+        .ok_or_else(|| format!("Неизвестный индекс материала HINT: {}", spec.material_index))?;
     let pres = pressure_catalog()
         .into_iter()
         .find(|p| p.hint_index == Some(spec.pressure_index as usize))
-        .ok_or_else(|| format!("Unknown HINT pressure index {}", spec.pressure_index))?;
+        .ok_or_else(|| format!("Неизвестный индекс давления HINT: {}", spec.pressure_index))?;
 
     estimate_cost_correlation_detailed(eq.id, mat.id, pres.id, spec.cepci, area_m2)
 }

@@ -117,15 +117,15 @@ impl StreamSplit {
     /// Creates a full-stream parallel split (backward-compatible default).
     pub fn new(stream_id: usize, fractions: Vec<f64>) -> Result<Self, String> {
         if fractions.len() < 2 {
-            return Err("A stream split requires at least 2 branches".to_string());
+            return Err("Расщепление потока требует минимум 2 ветви".to_string());
         }
         if fractions.iter().any(|&f| f <= EPS) {
-            return Err("All split branch fractions must be strictly positive".to_string());
+            return Err("Все доли ветвей расщепления должны быть строго положительными".to_string());
         }
         let sum: f64 = fractions.iter().sum();
         if (sum - 1.0).abs() > 1e-4 {
             return Err(format!(
-                "Split branch fractions must sum to 1.0 (got {sum:.6})"
+                "Сумма долей ветвей расщепления должна равняться 1.0 (получено {sum:.6})"
             ));
         }
         Ok(Self {
@@ -293,7 +293,7 @@ impl StreamSplit {
         sub_frac: f64,
     ) -> Result<(), String> {
         if branch_idx >= self.fractions.len() {
-            return Err(format!("Branch {branch_idx} out of range"));
+            return Err(format!("Ветвь {branch_idx} вне допустимого диапазона"));
         }
         if sub_frac <= 0.01 || sub_frac >= 0.99 {
             return Err("Доля подветви должна быть в диапазоне (0.01, 0.99)".into());
@@ -313,7 +313,7 @@ impl StreamSplit {
     pub fn mix_temperature(&self, branch_outlet_temps: &[f64]) -> Result<f64, String> {
         if branch_outlet_temps.len() != self.fractions.len() {
             return Err(format!(
-                "Expected {} branch outlet temperatures, got {}",
+                "Ожидалось {} конечных температур ветвей, получено {}",
                 self.fractions.len(),
                 branch_outlet_temps.len()
             ));
@@ -690,7 +690,7 @@ impl HeatExchangerNetwork {
         let stream = self
             .find_stream(split.stream_id)
             .cloned()
-            .ok_or_else(|| format!("Stream {} not found", split.stream_id))?;
+            .ok_or_else(|| format!("Поток S{} не найден", split.stream_id))?;
         if stream.is_phase_change || (stream.t_supply() - stream.t_target()).abs() < 1e-3 {
             split.is_isothermal = true;
             split.t_from = Some(stream.t_supply());
@@ -722,7 +722,7 @@ impl HeatExchangerNetwork {
         let stream = self
             .find_stream(stream_id)
             .cloned()
-            .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+            .ok_or_else(|| format!("Поток S{stream_id} не найден"))?;
         let Some(split_idx) = self.splits.iter().position(|s| s.stream_id == stream_id) else {
             return Err(format!("Поток S{stream_id} не расщеплён"));
         };
@@ -843,12 +843,12 @@ impl HeatExchangerNetwork {
                     .splits
                     .iter()
                     .find(|s| s.stream_id == stream_id)
-                    .ok_or_else(|| format!("Stream {stream_id} is not split"))?;
+                    .ok_or_else(|| format!("Поток S{stream_id} не расщеплён"))?;
                 split
                     .fractions
                     .get(b_idx)
                     .copied()
-                    .ok_or_else(|| format!("Branch {b_idx} out of range for stream {stream_id}"))
+                    .ok_or_else(|| format!("Ветвь {b_idx} вне диапазона для потока S{stream_id}"))
             }
         }
     }
@@ -859,7 +859,7 @@ impl HeatExchangerNetwork {
             ExchangerSide::ProcessStream { stream_id, branch } => {
                 let s = self
                     .find_stream(stream_id)
-                    .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+                    .ok_or_else(|| format!("Поток S{stream_id} не найден"))?;
                 let frac = self.branch_fraction(stream_id, branch)?;
                 Ok(s.mcp().map(|cp| cp * frac))
             }
@@ -873,14 +873,14 @@ impl HeatExchangerNetwork {
             ExchangerSide::ProcessStream { stream_id, branch } => {
                 let s = self
                     .find_stream(stream_id)
-                    .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+                    .ok_or_else(|| format!("Поток S{stream_id} не найден"))?;
                 match branch {
                     Some(b) => {
                         let sp = self
                             .find_split(stream_id)
-                            .ok_or_else(|| format!("Stream {stream_id} is not split"))?;
+                            .ok_or_else(|| format!("Поток S{stream_id} не расщеплён"))?;
                         if b >= sp.fractions.len() {
-                            return Err(format!("Branch {b} out of range for stream {stream_id}"));
+                            return Err(format!("Ветвь {b} вне диапазона для потока S{stream_id}"));
                         }
                         Ok(sp.branch_duty(s, b))
                     }
@@ -933,7 +933,7 @@ impl HeatExchangerNetwork {
         shells: u32,
     ) -> Result<usize, String> {
         if duty <= EPS {
-            return Err("Exchanger duty must be strictly positive".to_string());
+            return Err("Тепловая нагрузка ТО должна быть строго положительной".to_string());
         }
         self.validate_side_exists(hot, true)?;
         self.validate_side_exists(cold, false)?;
@@ -1030,7 +1030,7 @@ impl HeatExchangerNetwork {
             ExchangerSide::ProcessStream { stream_id, branch } => {
                 let s = self
                     .find_stream(stream_id)
-                    .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+                    .ok_or_else(|| format!("Поток S{stream_id} не найден"))?;
                 if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
                     && sp.is_ranged()
                 {
@@ -1041,7 +1041,7 @@ impl HeatExchangerNetwork {
             ExchangerSide::Utility { utility_id } => self
                 .find_utility(utility_id)
                 .map(|u| u.t_target)
-                .ok_or_else(|| format!("Utility {utility_id} not found")),
+                .ok_or_else(|| format!("Утилита U{utility_id} не найдена")),
         }
     }
 
@@ -1457,11 +1457,11 @@ impl HeatExchangerNetwork {
         let duty = match spec {
             ExchangerSpec::Duty(q) => q,
             ExchangerSpec::HotOutletTemp(t_out) => {
-                let cp = cp_h.ok_or("Cannot derive duty from outlet temp on isothermal/utility hot side")?;
+                let cp = cp_h.ok_or("Невозможно рассчитать нагрузку по выходной температуре изотермического потока или утилиты (горячая сторона)")?;
                 (th_in - t_out) * cp
             }
             ExchangerSpec::ColdOutletTemp(t_out) => {
-                let cp = cp_c.ok_or("Cannot derive duty from outlet temp on isothermal/utility cold side")?;
+                let cp = cp_c.ok_or("Невозможно рассчитать нагрузку по выходной температуре изотермического потока или утилиты (холодная сторона)")?;
                 (t_out - tc_in) * cp
             }
             ExchangerSpec::TickOff => {
@@ -1469,14 +1469,14 @@ impl HeatExchangerNetwork {
                 let qc = self.side_remaining_duty(cold)?;
                 let q = qh.min(qc);
                 if !q.is_finite() || q <= EPS {
-                    return Err("TickOff requires at least one process stream with remaining duty".to_string());
+                    return Err("Режим Tick-Off требует хотя бы один технологический поток с нераспределённой нагрузкой".to_string());
                 }
                 q
             }
         };
 
         if duty <= EPS {
-            return Err(format!("Computed exchanger duty must be positive (got {duty:.4})"));
+            return Err(format!("Расчётная тепловая нагрузка ТО должна быть положительной (получено {duty:.4} кВт)"));
         }
 
         let th_out = match hot {
@@ -1515,10 +1515,10 @@ impl HeatExchangerNetwork {
         let pinch = analyze_pinch(&self.streams, self.dt_min);
         let th_pinch = pinch
             .t_pinch_hot()
-            .ok_or("No active pinch temperature found")?;
+            .ok_or("Активная точка пинча не найдена (пороговая задача)")?;
         let tc_pinch = pinch
             .t_pinch_cold()
-            .ok_or("No active pinch temperature found")?;
+            .ok_or("Активная точка пинча не найдена (пороговая задача)")?;
 
         let cp_h = self.effective_mcp(hot)?;
         let cp_c = self.effective_mcp(cold)?;
@@ -1555,10 +1555,10 @@ impl HeatExchangerNetwork {
         let duty = match spec {
             ExchangerSpec::Duty(q) => q,
             ExchangerSpec::HotOutletTemp(_) => {
-                return Err("In place_above_pinch, hot outlet is the anchor; use Duty, ColdOutletTemp, or TickOff".to_string());
+                return Err("При размещении выше пинча выход горячего потока фиксирован; задайте Q, T_вых холодного потока или Tick-Off".to_string());
             }
             ExchangerSpec::ColdOutletTemp(t_out) => {
-                let cp = cp_c.ok_or("Cannot derive duty from outlet temp on isothermal/utility cold side")?;
+                let cp = cp_c.ok_or("Невозможно рассчитать нагрузку по выходной температуре изотермического потока или утилиты (холодная сторона)")?;
                 (t_out - tc_in) * cp
             }
             ExchangerSpec::TickOff => {
@@ -1590,14 +1590,14 @@ impl HeatExchangerNetwork {
                 };
                 let q = qh_avail.min(qc_avail);
                 if !q.is_finite() || q <= EPS {
-                    return Err("No remaining duty available above pinch for TickOff".to_string());
+                    return Err("Выше пинча не осталось свободной нагрузки для Tick-Off".to_string());
                 }
                 q
             }
         };
 
         if duty <= EPS {
-            return Err(format!("Computed exchanger duty must be positive (got {duty:.4})"));
+            return Err(format!("Расчётная тепловая нагрузка ТО должна быть положительной (получено {duty:.4} кВт)"));
         }
 
         let th_in = match hot {
@@ -1635,10 +1635,10 @@ impl HeatExchangerNetwork {
         let pinch = analyze_pinch(&self.streams, self.dt_min);
         let th_pinch = pinch
             .t_pinch_hot()
-            .ok_or("No active pinch temperature found")?;
+            .ok_or("Активная точка пинча не найдена (пороговая задача)")?;
         let tc_pinch = pinch
             .t_pinch_cold()
-            .ok_or("No active pinch temperature found")?;
+            .ok_or("Активная точка пинча не найдена (пороговая задача)")?;
 
         let cp_h = self.effective_mcp(hot)?;
         let cp_c = self.effective_mcp(cold)?;
@@ -1675,10 +1675,10 @@ impl HeatExchangerNetwork {
         let duty = match spec {
             ExchangerSpec::Duty(q) => q,
             ExchangerSpec::ColdOutletTemp(_) => {
-                return Err("In place_below_pinch, cold outlet is the anchor; use Duty, HotOutletTemp, or TickOff".to_string());
+                return Err("При размещении ниже пинча выход холодного потока фиксирован; задайте Q, T_вых горячего потока или Tick-Off".to_string());
             }
             ExchangerSpec::HotOutletTemp(t_out) => {
-                let cp = cp_h.ok_or("Cannot derive duty from outlet temp on isothermal/utility hot side")?;
+                let cp = cp_h.ok_or("Невозможно рассчитать нагрузку по выходной температуре изотермического потока или утилиты (горячая сторона)")?;
                 (th_in - t_out) * cp
             }
             ExchangerSpec::TickOff => {
@@ -1710,14 +1710,14 @@ impl HeatExchangerNetwork {
                 };
                 let q = qh_avail.min(qc_avail);
                 if !q.is_finite() || q <= EPS {
-                    return Err("No remaining duty available below pinch for TickOff".to_string());
+                    return Err("Ниже пинча не осталось свободной нагрузки для Tick-Off".to_string());
                 }
                 q
             }
         };
 
         if duty <= EPS {
-            return Err(format!("Computed exchanger duty must be positive (got {duty:.4})"));
+            return Err(format!("Расчётная тепловая нагрузка ТО должна быть положительной (получено {duty:.4} кВт)"));
         }
 
         let th_out = match hot {
@@ -1743,7 +1743,7 @@ impl HeatExchangerNetwork {
             ExchangerSide::ProcessStream { stream_id, branch } => {
                 let s = self
                     .find_stream(stream_id)
-                    .ok_or_else(|| format!("Stream {stream_id} not found"))?;
+                    .ok_or_else(|| format!("Поток S{stream_id} не найден"))?;
                 if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
                     && sp.is_ranged()
                 {
@@ -1754,7 +1754,7 @@ impl HeatExchangerNetwork {
             ExchangerSide::Utility { utility_id } => self
                 .find_utility(utility_id)
                 .map(|u| u.t_supply)
-                .ok_or_else(|| format!("Utility {utility_id} not found")),
+                .ok_or_else(|| format!("Утилита U{utility_id} не найдена")),
         }
     }
 
@@ -1762,7 +1762,7 @@ impl HeatExchangerNetwork {
         match side {
             ExchangerSide::ProcessStream { stream_id, branch } => {
                 if self.find_stream(stream_id).is_none() {
-                    return Err(format!("Stream {stream_id} not found"));
+                    return Err(format!("Поток S{stream_id} не найден"));
                 }
                 let _ = self.branch_fraction(stream_id, branch)?;
                 Ok(())
@@ -1770,16 +1770,16 @@ impl HeatExchangerNetwork {
             ExchangerSide::Utility { utility_id } => {
                 let u = self
                     .find_utility(utility_id)
-                    .ok_or_else(|| format!("Utility {utility_id} not found"))?;
+                    .ok_or_else(|| format!("Утилита U{utility_id} не найдена"))?;
                 if is_hot_side && u.kind != UtilityKind::Hot {
                     return Err(format!(
-                        "Utility '{}' is a Cold utility and cannot be placed on the hot side",
+                        "Утилита «{}» — холодная, её нельзя подключить к горячей стороне",
                         u.name
                     ));
                 }
                 if !is_hot_side && u.kind != UtilityKind::Cold {
                     return Err(format!(
-                        "Utility '{}' is a Hot utility and cannot be placed on the cold side",
+                        "Утилита «{}» — горячая, её нельзя подключить к холодной стороне",
                         u.name
                     ));
                 }
@@ -1892,7 +1892,7 @@ impl HeatExchangerNetwork {
                         exchanger_id: Some(hx.id),
                         stream_id: Some(stream_id),
                         code: "WRONG_STREAM_KIND".to_string(),
-                        message: format!("Stream {stream_id} is Cold, cannot be on the hot side"),
+                        message: format!("Поток S{stream_id} — холодный, его нельзя подключить к горячей стороне ТО"),
                     });
                 } else if hx.is_solved {
                     let (b_start, b_end) = if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
@@ -1932,7 +1932,7 @@ impl HeatExchangerNetwork {
                         exchanger_id: Some(hx.id),
                         stream_id: Some(stream_id),
                         code: "WRONG_STREAM_KIND".to_string(),
-                        message: format!("Stream {stream_id} is Hot, cannot be on the cold side"),
+                        message: format!("Поток S{stream_id} — горячий, его нельзя подключить к холодной стороне ТО"),
                     });
                 } else if hx.is_solved {
                     let (b_start, b_end) = if let (Some(b), Some(sp)) = (branch, self.find_split(stream_id))
@@ -1976,7 +1976,7 @@ impl HeatExchangerNetwork {
                         stream_id: None,
                         code: "TEMP_CROSSOVER".to_string(),
                         message: format!(
-                            "Temperature crossover in '{}': ΔT_hot_end={dt_hot_end:.2} K, ΔT_cold_end={dt_cold_end:.2} K",
+                            "Температурное пересечение в «{}»: ΔT_гор = {dt_hot_end:.2} K, ΔT_хол = {dt_cold_end:.2} K",
                             hx.name
                         ),
                     });
@@ -1989,7 +1989,7 @@ impl HeatExchangerNetwork {
                             stream_id: None,
                             code: "DT_MIN_VIOLATION".to_string(),
                             message: format!(
-                                "Minimum approach in '{}' is {min_dt:.2} K < ΔT_min ({:.2} K)",
+                                "Минимальный температурный напор в «{}» равен {min_dt:.2} K — ниже заданного ΔT_min ({:.2} K)",
                                 hx.name, self.dt_min
                             ),
                         });
@@ -2026,7 +2026,7 @@ impl HeatExchangerNetwork {
                     stream_id: None,
                     code: "FT_INFEASIBLE".to_string(),
                     message: format!(
-                        "1-2 exchanger '{}' is infeasible with {} shell(s); increase shell count",
+                        "Аппарат 1–2 «{}» нереализуем с {} корп.; увеличьте число корпусов",
                         hx.name, hx.shells
                     ),
                 });
@@ -2111,7 +2111,7 @@ impl HeatExchangerNetwork {
                                 stream_id: None,
                                 code: "CROSS_PINCH_MATCH".to_string(),
                                 message: format!(
-                                    "'{}' transfers {cross:.2} kW across the pinch ({thp:.1} / {tcp:.1})",
+                                    "«{}» переносит {cross:.2} кВт тепла через пинч ({thp:.1} / {tcp:.1})",
                                     hx.name
                                 ),
                             });
@@ -2126,7 +2126,7 @@ impl HeatExchangerNetwork {
                                 stream_id: None,
                                 code: "COLD_UTILITY_ABOVE_PINCH".to_string(),
                                 message: format!(
-                                    "Cooler '{}' removes {q_h_above:.2} kW above the hot pinch ({thp:.1})",
+                                    "Холодильник «{}» отводит {q_h_above:.2} кВт выше горячего пинча ({thp:.1})",
                                     hx.name
                                 ),
                             });
@@ -2142,7 +2142,7 @@ impl HeatExchangerNetwork {
                                 stream_id: None,
                                 code: "HOT_UTILITY_BELOW_PINCH".to_string(),
                                 message: format!(
-                                    "Heater '{}' supplies {q_c_below:.2} kW below the cold pinch ({tcp:.1})",
+                                    "Нагреватель «{}» подводит {q_c_below:.2} кВт ниже холодного пинча ({tcp:.1})",
                                     hx.name
                                 ),
                             });
@@ -2316,7 +2316,7 @@ impl HeatExchangerNetwork {
                     stream_id: Some(s.id),
                     code: "OVER_ASSIGNED_DUTY".to_string(),
                     message: format!(
-                        "Stream {} ('{}') assigned {assigned:.2} kW > required {required:.2} kW",
+                        "Потоку S{} («{}») назначено {assigned:.2} кВт > требуемых {required:.2} кВт",
                         s.id, s.name
                     ),
                 });
