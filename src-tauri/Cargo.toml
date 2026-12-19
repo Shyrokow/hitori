@@ -18,6 +18,7 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 hint-core = { path = "../crates/hint-core" }
+hint-ai = { path = "../crates/hint-ai" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
