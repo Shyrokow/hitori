@@ -201,8 +201,24 @@
    * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
    * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
 
+### Фаза D2 — Этап 2 (`feat/hint-parametric-exchangers`): параметрические теплообменники (`Dialog 138`), решатель 500 проходов и 7 правил `Run Status`
+1. **Параметрическая модель ТО и итеративный решатель (`crates/hint-core/src/hen.rs`, `model.rs`, `document.rs`, `loops.rs`):**
+   * Добавлены структуры `ExchangerSpecMode` (`UserEnthalpy`, `UserTemperatures`, `ExhaustCold`, `ExhaustHot`), `TempEndpointSpec` (`Calculated`, `StreamBoundary`, `UserValue(f64)`, `Pinch(usize)`, `LinkedExchanger(usize)`) и `ParametricExchangerSpec` + поля `spec`, `cost_spec`, `is_solved` на `HeatExchanger` (полная обратная совместимость).
+   * В `Stream` добавлена экстраполированная интерполяция `enthalpy_at_temp_extrapolated` / `temp_at_enthalpy_extrapolated` для точной диагностики выхода за границы потока.
+   * Реализован итеративный топологический решатель `HeatExchangerNetwork::solve_network()` (до 500 проходов + частичная развязка связанных концов по `FUN_00425870..930` + фазовые переходы + диагностика `INDETERMINATE_SPEC` при циклах или двойном Tick-Off).
+   * В `evaluate_with_pinches()` доведены до 100% паритета все **7 правил диагностики `Run Status` (`FUN_00456eb0`)**: добавлены `TEMP_OUT_OF_RANGE` (Правило #4), `OVERLAPPING_INTERVALS` (Правило #6 — сортировка ТО вдоль каждого потока/ветви) и `UTILITY_PINCH_CROSS` (Правило #2 — проверка переноса через все дополнительные и утилитные пинчи), а также расчёт стоимости с учётом `cost_spec` ($F_{M,\text{eff}}(A)$).
+2. **Tauri IPC и UI в стиле HINT `Dialog 138` (`src-tauri/src/lib.rs`, `ExchangerSpecModal.tsx`, `GridDiagramCanvas.tsx`, `InspectorPanel.tsx`, `App.tsx`):**
+   * `compute_analysis` автоматически прогоняет `solve_network(&util_pinch_temps)` и `evaluate_with_pinches` на каждом обновлении сети; добавлены IPC-команды `place_parametric_exchanger_cmd` и `preview_parametric_exchanger_cmd`.
+   * Создан модальный диалог **[ExchangerSpecModal.tsx](ui/src/components/modals/ExchangerSpecModal.tsx)**: выбор сторон, 4 быстрых пресета, все 4 режима спецификации, матрица 2×2 из 5 типов концов (вкл. прямой ввод температур числами, выбор пинча и связку `Как у ТО №…`), мгновенный живой предпросмотр `Q`, 4 температур, $\Delta T_{\text{LM}}$, площади, CAPEX/OPEX и ошибок `Run Status` до сохранения.
+   * Подключено к инструменту «Соединить ТО» и двойному клику по ТО на Grid Diagram, к Инспектору ТО и к меню `Теплообменники → Новый теплообменник (Dialog 138)…`.
+3. **Верификация Этапа 2:**
+   * `cargo test --offline --workspace`: **32/32 теста PASS** (+2 комплексных теста на все 4 режима, связку ТО, частичную развязку, циклический `INDETERMINATE_SPEC`, `TEMP_OUT_OF_RANGE` и `OVERLAPPING_INTERVALS`).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
 ### Следующие шаги (оставшиеся этапы плана `v0.3.0`)
-* [ ] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
+* [x] **Этап 1 (`feat/core-exact-costs-and-formulas`):** точные таблицы стоимости HINT 2.2 (22/33/6), аннуитет `StandardCrf`/`HintLegacy`, формулы `H(T)/T(H)`.
+* [x] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
 * [ ] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
 * [ ] **Этап 4 (`feat/parser-int-v22-full`):** полное чтение и запись всех 8 секций `.int` v22 + Golden/round-trip тесты.
 * [ ] **Этап 5 (`feat/core-ua-simulation-and-sensitivity`):** поверочная симуляция при фиксированном $UA$ (`FUN_004265d0`) + сетевой анализ чувствительности.
