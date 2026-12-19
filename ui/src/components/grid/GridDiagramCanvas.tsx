@@ -67,6 +67,7 @@ interface GridDiagramCanvasProps {
   onOpenCostWizard: (targetStreamId: number | null) => void;
   onOpenThermalVerify: (exchangerId: number) => void;
   onRemoveExchanger: (exchangerId: number) => void;
+  onMoveExchangerX: (exchangerId: number, diagramX: number | null) => void;
   onRemoveStream: (streamId: number) => void;
   onRemoveUtility: (utilityId: number) => void;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
@@ -108,6 +109,7 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   onOpenCostWizard,
   onOpenThermalVerify,
   onRemoveExchanger,
+  onMoveExchangerX,
   onRemoveStream,
   onRemoveUtility,
   onApplyShift,
@@ -126,6 +128,29 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   // Manual Shift+Click loop/path selection (HINT parity)
   const [manualSteps, setManualSteps] = useState<ShiftStep[]>([]);
   const [ctxMenu, setCtxMenu] = useState<GridContextMenu | null>(null);
+
+  // Horizontal drag-along-stream state for heat exchangers (60fps local preview)
+  const [dragHx, setDragHx] = useState<{ id: number; x: number } | null>(null);
+  const justDraggedRef = useRef(false);
+
+  // Keyboard Zoom shortcuts (Ctrl+=, Ctrl+-, Ctrl+0) independent of keyboard layout
+  useEffect(() => {
+    const onZoomKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.code === "Equal" || e.code === "NumpadAdd") {
+        e.preventDefault();
+        setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))));
+      } else if (e.code === "Minus" || e.code === "NumpadSubtract") {
+        e.preventDefault();
+        setZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))));
+      } else if (e.code === "Digit0" || e.code === "Numpad0") {
+        e.preventDefault();
+        setZoom(1);
+      }
+    };
+    window.addEventListener("keydown", onZoomKey);
+    return () => window.removeEventListener("keydown", onZoomKey);
+  }, []);
 
   useEffect(() => {
     const closeMenu = () => setCtxMenu(null);
@@ -332,10 +357,119 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     return X_PINCH + frac * (X_RIGHT - X_PINCH);
   };
 
+  // Compute horizontal [minX, maxX] segment bounds of a process stream (or split branch)
+  const getSideXBounds = (side: ExchangerSide): [number, number] | null => {
+    if (!("ProcessStream" in side)) return null;
+    const s = doc.project.streams.find((x) => x.id === side.ProcessStream.stream_id);
+    if (!s) return null;
+    const kind = streamKind(s);
+    const isHot = kind === "Hot";
+    const ts = streamTs(s);
+    const tt = streamTt(s);
+    const xStart = isHot ? tempToX(ts, "Hot") : tempToX(tt, "Cold");
+    const xEnd = isHot ? tempToX(tt, "Hot") : tempToX(ts, "Cold");
+    const x1 = Math.max(X_LEFT + 6, Math.min(xStart, xEnd));
+    const x2 = Math.min(X_RIGHT - 6, Math.max(xStart, xEnd));
+    const safeX1 = Math.min(x1, x2 - 40);
+    const safeX2 = Math.max(x2, safeX1 + 40);
+
+    const branch = side.ProcessStream.branch;
+    if (branch !== null && branch !== undefined) {
+      const sp = doc.splits.find((x) => x.stream_id === s.id);
+      if (sp && sp.fractions.length >= 2) {
+        const isRanged = !sp.is_isothermal && sp.t_from !== undefined && sp.t_from !== null;
+        const tFromVal = sp.t_from ?? ts;
+        const tMixVal = sp.t_mix ?? tt;
+        const rawFromX = isRanged ? tempToX(tFromVal, kind) : isHot ? safeX1 + 24 : safeX2 - 24;
+        const rawMixX = isRanged ? tempToX(tMixVal, kind) : isHot ? safeX2 - 24 : safeX1 + 24;
+        let xFrom: number;
+        let xMix: number;
+        if (isHot) {
+          xFrom = Math.max(safeX1 + 14, Math.min(safeX2 - 58, rawFromX));
+          xMix = Math.max(xFrom + 46, Math.min(safeX2 - 14, rawMixX));
+        } else {
+          xFrom = Math.min(safeX2 - 14, Math.max(safeX1 + 58, rawFromX));
+          xMix = Math.min(xFrom - 46, Math.max(safeX1 + 14, rawMixX));
+        }
+        const xL = Math.min(xFrom, xMix);
+        const xR = Math.max(xFrom, xMix);
+        const bend = Math.min(14, (xR - xL) * 0.22);
+        return [xL + bend + 8, xR - bend - 8];
+      }
+    }
+    return [safeX1 + 14, safeX2 - 14];
+  };
+
+  // Compute allowable drag [minX, maxX] along the stream(s) for an exchanger
+  const getExchangerDragBounds = (hx: (typeof doc.exchangers)[number]): [number, number] => {
+    const hb = getSideXBounds(hx.hot);
+    const cb = getSideXBounds(hx.cold);
+    if (hb && cb) {
+      const ovL = Math.max(hb[0], cb[0]);
+      const ovR = Math.min(hb[1], cb[1]);
+      if (ovR - ovL >= 24) {
+        return [ovL, ovR];
+      }
+      return [Math.min(hb[0], cb[0]), Math.max(hb[1], cb[1])];
+    }
+    if (hb) return hb;
+    if (cb) return cb;
+    return [X_LEFT + 18, X_RIGHT - 18];
+  };
+
+  const startExchangerDrag = (
+    e: React.MouseEvent,
+    hx: (typeof doc.exchangers)[number],
+    startX: number
+  ) => {
+    if (e.button !== 0 || e.shiftKey || toolMode !== "select") return;
+    e.stopPropagation();
+    const [minX, maxX] = getExchangerDragBounds(hx);
+    const startClientX = e.clientX;
+    let moved = false;
+    let latestX = startX;
+
+    const onMove = (ev: MouseEvent) => {
+      const dxSvg = (ev.clientX - startClientX) / Math.max(0.2, zoom);
+      if (!moved && Math.abs(dxSvg) < 3) return;
+      moved = true;
+      latestX = Math.max(minX, Math.min(maxX, startX + dxSvg));
+      setDragHx({ id: hx.id, x: latestX });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (moved) {
+        justDraggedRef.current = true;
+        window.setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 60);
+        setDragHx(null);
+        onMoveExchangerX(hx.id, Number(latestX.toFixed(1)));
+      }
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   // Compute non-overlapping X coordinates for all placed heat exchangers
   const exchangerCoords = useMemo(() => {
     const raw = doc.exchangers.map((hx, idx) => {
       const res = hen_eval.exchangers.find((r) => r.exchanger_id === hx.id);
+      if (dragHx && dragHx.id === hx.id) {
+        return { hx, res, x: dragHx.x, idx, isManual: true };
+      }
+      if (hx.diagram_x !== null && hx.diagram_x !== undefined && Number.isFinite(hx.diagram_x)) {
+        return {
+          hx,
+          res,
+          x: Math.max(X_LEFT + 14, Math.min(X_RIGHT - 14, hx.diagram_x)),
+          idx,
+          isManual: true,
+        };
+      }
       const midT = 0.5 * (hx.t_hot_in + hx.t_hot_out);
       let xBase = tempToX(midT, "Hot");
       // Keep heaters neatly left of pinch & coolers right of pinch unless cross-pinch
@@ -344,19 +478,19 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
       } else if (hx.cold && "Utility" in hx.cold) {
         xBase = Math.max(X_PINCH + 42, tempToX(midT, "Hot"));
       }
-      return { hx, res, x: Math.max(X_LEFT + 28, Math.min(X_RIGHT - 28, xBase)), idx };
+      return { hx, res, x: Math.max(X_LEFT + 28, Math.min(X_RIGHT - 28, xBase)), idx, isManual: false };
     });
 
-    // Simple horizontal de-overlap pass (minimum 54px separation between exchangers)
-    raw.sort((a, b) => a.x - b.x);
-    for (let i = 1; i < raw.length; i++) {
-      if (raw[i].x - raw[i - 1].x < 54) {
-        raw[i].x = Math.min(X_RIGHT - 24, raw[i - 1].x + 54);
+    // De-overlap only auto-positioned exchangers so user-dragged positions stay pinned
+    const autoItems = raw.filter((item) => !item.isManual).sort((a, b) => a.x - b.x);
+    for (let i = 1; i < autoItems.length; i++) {
+      if (autoItems[i].x - autoItems[i - 1].x < 54) {
+        autoItems[i].x = Math.min(X_RIGHT - 24, autoItems[i - 1].x + 54);
       }
     }
     return raw;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.exchangers, hen_eval.exchangers, tempScaled, tpHot, tpCold, layout]);
+  }, [doc.exchangers, hen_eval.exchangers, tempScaled, tpHot, tpCold, layout, dragHx]);
 
   // Feasibility hint when user has picked one side in Connect mode
   const getFeasibilityBadge = (streamId: number): "ok" | "warn" | null => {
@@ -1131,6 +1265,22 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             );
           })}
 
+          {/* Live vertical drag guide when moving an exchanger along its stream */}
+          {dragHx && (
+            <line
+              data-export-ignore="true"
+              x1={dragHx.x}
+              y1={24}
+              x2={dragHx.x}
+              y2={layout.totalH - 12}
+              stroke="var(--accent)"
+              strokeWidth={1.2}
+              strokeDasharray="4 3"
+              opacity={0.75}
+              pointerEvents="none"
+            />
+          )}
+
           {/* Placed Heat Exchangers */}
           {exchangerCoords.map(({ hx, res, x }) => {
             const yHot = layout.yMap.get(sideKey(hx.hot));
@@ -1159,9 +1309,11 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
               return (
                 <g
                   key={`hx-${hx.id}`}
-                  className="cursor-pointer"
+                  className={toolMode === "select" ? "cursor-ew-resize" : "cursor-pointer"}
+                  onMouseDown={(e) => startExchangerDrag(e, hx, x)}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (justDraggedRef.current) return;
                     if (e.shiftKey) {
                       toggleManualStep(hx.id);
                     } else {
@@ -1252,9 +1404,11 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             return (
               <g
                 key={`hx-${hx.id}`}
-                className="cursor-pointer"
+                className={toolMode === "select" ? "cursor-ew-resize" : "cursor-pointer"}
+                onMouseDown={(e) => startExchangerDrag(e, hx, x)}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (justDraggedRef.current) return;
                   if (e.shiftKey) {
                     toggleManualStep(hx.id);
                   } else {
@@ -1412,6 +1566,17 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 >
                   Поверочный тепловой расчёт (НПЗ)…
                 </button>
+                {doc.exchangers.find((e) => e.id === ctxMenu.id)?.diagram_x != null && (
+                  <button
+                    className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                    onClick={() => {
+                      onMoveExchangerX(ctxMenu.id, null);
+                      setCtxMenu(null);
+                    }}
+                  >
+                    Сбросить позицию по потоку (авто)
+                  </button>
+                )}
                 <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
                 <button
                   className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
