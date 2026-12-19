@@ -7,9 +7,9 @@
 | :--- | :--- | :--- |
 | `Cascada.ocx` | Визуализация теплового каскада | Нативный SVG-компонент `CascadeView` + расчёт PTA в `hint-core` |
 | `ExtMSFlexGrid.ocx` + `Msflxgrd.ocx` | Таблицы потоков, ТО, утилит | Компактные CAD-таблицы `.cad-table` (React/TS) со вставкой Excel/TSV |
-| `ExtScript.ocx` + `msscript.ocx` | Вычисление пользовательских формул $H(T)$ | Кусочно-линейные таблицы `(T, H)` в `hint-core` (`Stream::piecewise`) |
-| `Mschrt20.ocx` | Графики кривых и анализа $\Delta T_{\min}$ | Векторный движок `ScientificChart` (8 интерактивных SVG-диаграмм + экспорт SVG/CSV) |
-| `ScrollCtrl.ocx` | Скроллинг диаграммы сетки | Интерактивный `GridDiagramCanvas` (SVG с зумом, прямым соединением ТО и сплитами) |
+| `ExtScript.ocx` + `msscript.ocx` | Вычисление пользовательских формул $H(T)$ | Встроенный zero-dep парсер `expr.rs` (`H = f(T)` / `T = f(H)`) + кусочно-линейные таблицы `(T, H)` (`Stream::piecewise`) |
+| `Mschrt20.ocx` | Графики кривых и анализа $\Delta T_{\min}$ | Векторный движок `ScientificChart` (8 диаграмм + конструктор `More Plots` X/Y + экспорт SVG/CSV) |
+| `ScrollCtrl.ocx` | Скроллинг диаграммы сетки | Интерактивный `GridDiagramCanvas` (SVG с зумом, `Dialog 138`, 4-сегментными сплитами, `Shift+Click` петлями, ПКМ и `Format`) |
 | `Msinet.ocx` | Рассылка/обратная связь 2007 г. | Не переносится |
 
 ---
