@@ -3,9 +3,10 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AnalysisSettings,
   CostCatalogResponse,
-  CostCorrelation,
+  CostCorrelationEstimate,
   CostModel,
   DtMinSweepResponse,
+  FormulaMode,
   FurnaceEvaluation,
   GeneratedReport,
   HeatExchanger,
@@ -20,6 +21,8 @@ import type {
   ShiftCostPoint,
   ShiftStep,
   Stream,
+  StreamKind,
+  TempEnthalpyPoint,
   ThermalVerificationInput,
   ThermalVerificationResult,
   WorkspaceAnalysis,
@@ -150,13 +153,35 @@ export async function estimateCostCorrelation(
   equipmentId: string,
   materialId: string,
   pressureId: string,
-  cepciCurrent: number
-): Promise<CostCorrelation> {
+  cepciCurrent: number,
+  areaM2: number | null = null
+): Promise<CostCorrelationEstimate> {
   return invoke("estimate_cost_correlation_cmd", {
     equipmentId,
     materialId,
     pressureId,
     cepciCurrent,
+    areaM2,
+  });
+}
+
+export async function evaluateEnthalpyFormula(
+  formula: string,
+  mode: FormulaMode,
+  tSupply: number,
+  tTarget: number,
+  hTotal: number,
+  numSegments: number,
+  kind: StreamKind
+): Promise<TempEnthalpyPoint[]> {
+  return invoke("evaluate_enthalpy_formula_cmd", {
+    formula,
+    mode,
+    tSupply,
+    tTarget,
+    hTotal,
+    numSegments,
+    kind,
   });
 }
 

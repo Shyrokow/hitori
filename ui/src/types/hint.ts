@@ -1,4 +1,6 @@
 export type TemperatureScale = "Celsius" | "Kelvin";
+export type AnnualizationMode = "StandardCrf" | "HintLegacy";
+export type FormulaMode = "EnthalpyOfTemp" | "TempOfEnthalpy";
 export type StreamKind = "Hot" | "Cold";
 export type UtilityKind = "Hot" | "Cold";
 export type ExchangerKind = "Recuperative" | "Heater" | "Cooler" | "Invalid";
@@ -27,6 +29,22 @@ export interface CostCorrelation {
   a: number;
   b: number;
   c: number;
+}
+
+export interface CostCorrelationSpec {
+  hx_type_index: number;
+  material_index: number;
+  pressure_index: number;
+  cepci: number;
+}
+
+export interface CostCorrelationEstimate {
+  correlation: CostCorrelation;
+  fm_base: number;
+  fm_effective: number;
+  fp: number;
+  cepci_ratio: number;
+  area_warning: string | null;
 }
 
 export interface PhysicalProperties {
@@ -89,6 +107,8 @@ export interface Stream {
   physical_props?: PhysicalProperties;
   htc_correlation_id?: number | null;
   integrity_area_id?: number | null;
+  enthalpy_formula?: string | null;
+  cost_spec?: CostCorrelationSpec | null;
 }
 
 export interface Project {
@@ -165,6 +185,7 @@ export interface AnalysisSettings {
   x_p: number;
   max_shell_area: number;
   split_capex_above_below: boolean;
+  annualization_mode?: AnnualizationMode;
   t_ambient_k: number;
   existing_area_m2: number | null;
   existing_hot_utility_kw: number | null;
@@ -657,14 +678,15 @@ export interface CostCatalogResponse {
   cepci_base: number;
   equipment: {
     id: string;
+    hint_index: number | null;
     name_en: string;
     name_ru: string;
     area_min_m2: number;
     area_max_m2: number;
     base_cost: CostCorrelation;
   }[];
-  materials: { id: string; name_en: string; name_ru: string; factor: number }[];
-  pressures: { id: string; label: string; factor: number }[];
+  materials: { id: string; hint_index: number | null; name_en: string; name_ru: string; factor: number }[];
+  pressures: { id: string; hint_index: number | null; label: string; factor: number }[];
   lang_fluids: LangFactorBreakdown;
   lang_fluids_solids: LangFactorBreakdown;
   lang_solids: LangFactorBreakdown;

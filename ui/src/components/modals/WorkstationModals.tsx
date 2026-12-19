@@ -11,6 +11,7 @@ import {
 import {
   defaultPhysicalProps,
   type CostCatalogResponse,
+  type CostCorrelationEstimate,
   type GeneratedReport,
   type HtcEstimate,
   type PhysicalProperties,
@@ -271,8 +272,9 @@ export const CostAndLangModal: React.FC<{
   const [eqId, setEqId] = useState("default_st");
   const [matId, setMatId] = useState("cs");
   const [presId, setPresId] = useState("150");
-  const [cepci, setCepci] = useState(800);
-  const [calc, setCalc] = useState<{ a: number; b: number; c: number } | null>(null);
+  const [cepci, setCepci] = useState(390.6);
+  const [areaText, setAreaText] = useState("");
+  const [calc, setCalc] = useState<CostCorrelationEstimate | null>(null);
   const [langType, setLangType] = useState<"fluids" | "fs" | "solids">("fluids");
 
   useEffect(() => {
@@ -280,8 +282,12 @@ export const CostAndLangModal: React.FC<{
   }, []);
 
   useEffect(() => {
-    estimateCostCorrelation(eqId, matId, presId, cepci).then(setCalc).catch(() => setCalc(null));
-  }, [eqId, matId, presId, cepci]);
+    const parsedArea = areaText.trim() === "" ? null : Number(areaText);
+    const validArea = parsedArea !== null && Number.isFinite(parsedArea) && parsedArea > 0 ? parsedArea : null;
+    estimateCostCorrelation(eqId, matId, presId, cepci, validArea)
+      .then(setCalc)
+      .catch(() => setCalc(null));
+  }, [eqId, matId, presId, cepci, areaText]);
 
   const activeLang = cat
     ? langType === "fluids"
@@ -303,26 +309,32 @@ export const CostAndLangModal: React.FC<{
           <div className="space-y-2.5">
             <div className="font-semibold text-[12px]">Оценка корреляции C = a + b·A^c</div>
             <label className="block">
-              <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Тип аппарата (22 типа HINT):</span>
+              <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                Тип аппарата (22 точных типа HINT 2.2 + доп.):
+              </span>
               <select className="cad-input w-full" value={eqId} onChange={(e) => setEqId(e.target.value)}>
                 {cat.equipment.map((e) => (
                   <option key={e.id} value={e.id}>
-                    {e.name_ru} ({e.area_min_m2}–{e.area_max_m2} м²)
+                    {e.hint_index !== null ? `[${e.hint_index}] ` : "[+] "}
+                    {e.name_ru} (
+                    {e.area_max_m2 > 0 ? `${e.area_min_m2}–${e.area_max_m2} м²` : "без ограничений"})
                   </option>
                 ))}
               </select>
             </label>
             <label className="block">
-              <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Материал конструкции (F_M):</span>
+              <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                Материал конструкции (33 материала HINT, F_M,base):
+              </span>
               <select className="cad-input w-full" value={matId} onChange={(e) => setMatId(e.target.value)}>
                 {cat.materials.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name_ru} (×{m.factor.toFixed(2)})
+                    {m.name_ru} (F_M,base = {m.factor.toFixed(2)})
                   </option>
                 ))}
               </select>
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <label>
                 <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Давление (F_P):</span>
                 <select className="cad-input w-full" value={presId} onChange={(e) => setPresId(e.target.value)}>
@@ -333,20 +345,59 @@ export const CostAndLangModal: React.FC<{
               </label>
               <label>
                 <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                  CEPCI текущий (база 1999 = {cat.cepci_base}):
+                  CEPCI (база {cat.cepci_base}):
                 </span>
-                <input type="number" className="cad-input w-full num" value={cepci} onChange={(e) => setCepci(Number(e.target.value))} />
+                <input
+                  type="number"
+                  step="0.1"
+                  className="cad-input w-full num"
+                  value={cepci}
+                  onChange={(e) => setCepci(Number(e.target.value))}
+                />
+              </label>
+              <label>
+                <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                  Опорная A (м², опц.):
+                </span>
+                <input
+                  type="number"
+                  step="1"
+                  min={0}
+                  placeholder="поток (б/п)"
+                  className="cad-input w-full num"
+                  value={areaText}
+                  onChange={(e) => setAreaText(e.target.value)}
+                />
               </label>
             </div>
             {calc && (
               <div className="border rounded-xs p-2.5 space-y-2" style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}>
                 <div className="num text-[12px]">
-                  C ($) = <b>{calc.a.toFixed(0)}</b> + <b>{calc.b.toFixed(1)}</b> · A<sup><b>{calc.c.toFixed(2)}</b></sup>
+                  C ($) = <b>{calc.correlation.a.toFixed(2)}</b> + <b>{calc.correlation.b.toFixed(2)}</b> · A
+                  <sup><b>{calc.correlation.c.toFixed(3)}</b></sup>
                 </div>
+                <div className="grid grid-cols-3 gap-1.5 text-[10.5px] num" style={{ color: "var(--text-muted)" }}>
+                  <div>F_M,eff = <b>{calc.fm_effective.toFixed(3)}</b></div>
+                  <div>F_P = <b>{calc.fp.toFixed(2)}</b></div>
+                  <div>CEPCI = <b>×{calc.cepci_ratio.toFixed(3)}</b></div>
+                </div>
+                {calc.area_warning && (
+                  <div
+                    className="text-[10.5px] px-2 py-1 rounded-xs border"
+                    style={{ background: "rgba(217, 119, 6, 0.12)", borderColor: "var(--pinch)", color: "var(--pinch)" }}
+                  >
+                    ⚠ {calc.area_warning}
+                  </div>
+                )}
                 <button
                   className="cad-btn cad-btn-primary w-full justify-center"
                   onClick={() => {
-                    onApplyCost(targetStreamId, Math.round(calc.a), Number(calc.b.toFixed(1)), calc.c);
+                    onApplyCost(
+                      targetStreamId,
+                      Number(calc.correlation.a.toFixed(2)),
+                      Number(calc.correlation.b.toFixed(2)),
+                      Number(calc.correlation.c.toFixed(3))
+                    );
                     onClose();
                   }}
                 >
