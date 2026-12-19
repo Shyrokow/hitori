@@ -15,6 +15,7 @@
 | `fix/core-...` | Исправление бага в расчётном ядре | `fix/core-lmtd-equal-dt` |
 | `feat/parser-...` | Парсер `.int` и сериализация `.hitori.json` / `.hint.json` | `feat/parser-int-utilities`, `feat/parser-json-io` |
 | `feat/ai-...` | ИИ-ассистент и tool-calling в `crates/hint-ai` | `feat/ai-copilot-tools`, `feat/ai-table-import` |
+| `feat/mcp-...` | Локальный MCP-сервер `crates/hint-mcp` (`hitori-mcp.exe`) | `feat/mcp-server-and-free-tier-ux` |
 | `fix/ai-...` | Исправление бага в ИИ-модуле | `fix/ai-streaming-retry` |
 | `feat/tauri-...` | IPC-команды и нативная обвязка `src-tauri` | `feat/tauri-file-dialogs` |
 | `feat/ui-...` | Интерфейс, графики, Grid Diagram (`ui/`) | `feat/ui-grid-diagram`, `feat/ui-composite-plots` |
@@ -36,6 +37,7 @@
 ### Типы (`type`)
 * `feat` — новая функциональность
 * `fix` — исправление бага
+* `perf` — оптимизация производительности и размера сборок
 * `refactor` — переработка кода без изменения поведения
 * `style` — правки CSS/вёрстки/форматирования без изменения логики
 * `test` — добавление или обновление тестов (`cargo test`, Vitest)
@@ -46,6 +48,7 @@
 * `core` — расчётное ядро (`crates/hint-core`)
 * `parser` — импорт/экспорт `.int` и `.hitori.json` / `.hint.json`
 * `ai` — ИИ-модуль (`crates/hint-ai`)
+* `mcp` — локальный MCP-сервер (`crates/hint-mcp`)
 * `tauri` — бэкенд-обвязка Tauri v2 (`src-tauri`)
 * `ui` — веб-интерфейс (`ui/`)
 * `ci` — GitHub Actions и сборка релизов
@@ -92,6 +95,6 @@ gh pr create --base dev --fill
 
 ## 4. Чек-лист перед каждым `git push`
 - [ ] В `git status` нет `.env`, API-ключей, оригинальных бинарников `Hint/` и приватных `.int`-файлов.
-- [ ] Пройдены `cargo test` и `cargo clippy --tests -- -D warnings` (и проверки фронтенда `pnpm typecheck` / `pnpm build`, когда появится `ui/`).
+- [ ] Пройдены `cargo test --offline --workspace` (`44/44`), `cargo clippy --offline --workspace --tests -- -D warnings` и проверки фронтенда (`pnpm --dir ui typecheck` / `pnpm --dir ui build`).
 - [ ] Изменения в `core`, `ai`, `tauri` и `ui` разложены по отдельным осмысленным коммитам.
 - [ ] Обновлены `DEVLOG.md` и (при изменении архитектуры/формата) `README.md` / `docs/*`.
