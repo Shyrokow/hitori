@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { Calculator, DollarSign, GitFork, Pencil, Plus, Sigma, SlidersHorizontal, Sparkles, Trash2, Wrench } from "lucide-react";
+import {
+  Calculator,
+  ChevronDown,
+  ChevronRight,
+  DollarSign,
+  GitFork,
+  Pencil,
+  Plus,
+  Sigma,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import { evaluateEnthalpyFormula } from "../../api/tauriBridge";
 import {
   formatIssueCode,
@@ -103,6 +116,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [formulaText, setFormulaText] = useState("");
   const [formulaSegments, setFormulaSegments] = useState(8);
   const [formulaError, setFormulaError] = useState<string | null>(null);
+  const [openEcon, setOpenEcon] = useState(true);
+  const [openShells, setOpenShells] = useState(false);
 
   const selectedStreamId = selected.kind === "stream" ? selected.id : null;
   useEffect(() => {
@@ -132,21 +147,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     return (
       <div
-        className="flex flex-col h-full border-l overflow-hidden"
-        style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+        className="flex flex-col h-full overflow-hidden"
+        style={{ background: "var(--bg-panel)" }}
       >
         <div
-          className="px-2.5 py-1.5 border-b font-semibold text-[11px] uppercase tracking-wide flex items-center justify-between"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
+          className="px-3 py-2 border-b font-semibold text-[11px] uppercase tracking-wider flex items-center justify-between shrink-0"
+          style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
         >
-          <span>Инспектор: ТО E{hx.id}</span>
+          <span>Теплообменник E{hx.id}</span>
           <button
-            className="cad-btn"
+            className="cad-btn-ghost w-6 h-6 justify-center px-0"
             style={{ color: "var(--danger)" }}
             onClick={() => onRemoveExchanger(hx.id)}
             title="Удалить теплообменник"
           >
-            <Trash2 size={11} />
+            <Trash2 size={12} />
           </button>
         </div>
 
@@ -353,18 +368,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     return (
       <div
-        className="flex flex-col h-full border-l overflow-hidden"
-        style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+        className="flex flex-col h-full overflow-hidden"
+        style={{ background: "var(--bg-panel)" }}
       >
         <div
-          className="px-2.5 py-1.5 border-b font-semibold text-[11px] uppercase tracking-wide flex items-center justify-between"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
+          className="px-3 py-2 border-b font-semibold text-[11px] uppercase tracking-wider flex items-center justify-between shrink-0"
+          style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
         >
-          <span>
+          <span className="flex items-center gap-1.5">
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ background: isHot ? "var(--hot)" : "var(--cold)" }}
+            />
             Поток {isHot ? "H" : "C"}
             {s.id} ({isHot ? "Горячий" : "Холодный"})
           </span>
-          <span className="num text-[10px]" style={{ color: status?.is_complete ? "var(--recovery)" : "var(--pinch)" }}>
+          <span className="num text-[10.5px]" style={{ color: status?.is_complete ? "var(--recovery)" : "var(--pinch)" }}>
             ост. {(status?.remaining_duty ?? Math.abs(dh)).toFixed(1)} кВт
           </span>
         </div>
@@ -666,12 +685,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     };
     return (
       <div
-        className="flex flex-col h-full border-l overflow-hidden"
-        style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+        className="flex flex-col h-full overflow-hidden"
+        style={{ background: "var(--bg-panel)" }}
       >
         <div
-          className="px-2.5 py-1.5 border-b font-semibold text-[11px] uppercase tracking-wide"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
+          className="px-3 py-2 border-b font-semibold text-[11px] uppercase tracking-wider shrink-0"
+          style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
         >
           Утилита U{u.id} ({u.kind === "Hot" ? "Горячая" : "Холодная"})
         </div>
@@ -703,236 +722,320 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     );
   }
 
-  /* -------------------- DEFAULT: PROJECT ECONOMICS & TARGETING SETTINGS -------------------- */
+  /* -------------------- DEFAULT: PROJECT SUMMARY & COLLAPSIBLE SETTINGS -------------------- */
   return (
     <div
-      className="flex flex-col h-full border-l overflow-hidden"
-      style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+      className="flex flex-col h-full overflow-hidden"
+      style={{ background: "var(--bg-panel)" }}
     >
       <div
-        className="px-2.5 py-1.5 border-b font-semibold text-[11px] uppercase tracking-wide"
-        style={{ background: "var(--bg-header)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
+        className="px-3 py-2 border-b font-semibold text-[11px] uppercase tracking-wider shrink-0"
+        style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
       >
-        Параметры проекта
+        Сводка и параметры проекта
       </div>
-      <div className="flex-1 overflow-auto p-2.5 space-y-3 text-[11.5px]">
+      <div className="flex-1 overflow-auto p-3 space-y-2.5 text-[11.5px]">
+        {/* Project Overview + AI Action Card */}
         <div
-          className="border rounded-xs p-2 space-y-1.5"
-          style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+          className="border rounded-xl p-3 space-y-2"
+          style={{ background: "var(--bg-paper)", borderColor: "var(--border-subtle)" }}
         >
-          <div className="font-semibold text-[11px]">Экономическая модель (CAPEX / OPEX)</div>
-          <div className="grid grid-cols-3 gap-1">
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>a ($)</span>
-              <input
-                type="number"
-                className="cad-input w-full num"
-                value={doc.cost_model.exchanger_cost.a}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    cost_model: {
-                      ...d.cost_model,
-                      exchanger_cost: { ...d.cost_model.exchanger_cost, a: Number(e.target.value) },
-                    },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>b</span>
-              <input
-                type="number"
-                className="cad-input w-full num"
-                value={doc.cost_model.exchanger_cost.b}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    cost_model: {
-                      ...d.cost_model,
-                      exchanger_cost: { ...d.cost_model.exchanger_cost, b: Number(e.target.value) },
-                    },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>c</span>
-              <input
-                type="number"
-                step="0.05"
-                className="cad-input w-full num"
-                value={doc.cost_model.exchanger_cost.c}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    cost_model: {
-                      ...d.cost_model,
-                      exchanger_cost: { ...d.cost_model.exchanger_cost, c: Number(e.target.value) },
-                    },
-                  }))
-                }
-              />
-            </label>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-[12px] truncate" style={{ color: "var(--text-main)" }}>
+              {doc.title || "Новый проект"}
+            </span>
+            <span
+              className="num text-[10px] px-1.5 py-0.5 rounded-full shrink-0"
+              style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+            >
+              ΔTmin {doc.project.dt_min} K
+            </span>
           </div>
-          <div className="grid grid-cols-3 gap-1">
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Ставка %</span>
-              <input
-                type="number"
-                step="0.5"
-                className="cad-input w-full num"
-                value={Number((doc.cost_model.interest_rate * 100).toFixed(2))}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    cost_model: { ...d.cost_model, interest_rate: Number(e.target.value) / 100 },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Срок (лет)</span>
-              <input
-                type="number"
-                step="0.5"
-                className="cad-input w-full num"
-                value={doc.cost_model.lifetime_years}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    cost_model: { ...d.cost_model, lifetime_years: Math.max(0.5, Number(e.target.value) || 5) },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Lang F.</span>
-              <input
-                type="number"
-                step="0.05"
-                className="cad-input w-full num"
-                value={doc.cost_model.lang_factor}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    cost_model: { ...d.cost_model, lang_factor: Math.max(0.1, Number(e.target.value) || 1) },
-                  }))
-                }
-              />
-            </label>
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            <div className="rounded-lg py-1.5 px-1" style={{ background: "var(--bg-panel)" }}>
+              <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>Потоки</div>
+              <div className="num font-semibold text-[12px]">{doc.project.streams.length}</div>
+            </div>
+            <div className="rounded-lg py-1.5 px-1" style={{ background: "var(--bg-panel)" }}>
+              <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>Аппараты</div>
+              <div className="num font-semibold text-[12px]">{doc.exchangers.length}</div>
+            </div>
+            <div className="rounded-lg py-1.5 px-1" style={{ background: "var(--bg-panel)" }}>
+              <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>Утилиты</div>
+              <div className="num font-semibold text-[12px]">{doc.utilities.length}</div>
+            </div>
           </div>
-          <div className="flex items-center justify-between pt-0.5">
-            <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Аннуитет CAPEX:</span>
-            <select
-              className="cad-input text-[10.5px]"
-              value={doc.settings.annualization_mode ?? "StandardCrf"}
-              onChange={(e) =>
-                onUpdateDocument((d) => ({
-                  ...d,
-                  settings: {
-                    ...d.settings,
-                    annualization_mode: e.target.value as AnnualizationMode,
-                  },
-                }))
+          {onAskAi && (
+            <button
+              type="button"
+              className="w-full py-1.5 px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer border"
+              style={{
+                background: "var(--bg-ai-subtle)",
+                borderColor: "var(--border)",
+                color: "var(--accent)",
+              }}
+              onClick={() =>
+                onAskAi(
+                  "Проанализируй текущий проект: точку пинча, цели Q_H,min / Q_C,min и предложи оптимальные шаги синтеза."
+                )
               }
             >
-              <option value="StandardCrf">CRF Смита (стандарт)</option>
-              <option value="HintLegacy">HINT 2.2 (совместимость)</option>
-            </select>
-          </div>
-          <button className="cad-btn w-full justify-center" onClick={() => onOpenCostWizard(null)}>
-            <DollarSign size={12} /> Мастер стоимости и таблица Ланга
+              <Sparkles size={12} /> Разобрать проект с Hitori AI
+            </button>
+          )}
+        </div>
+
+        {/* Collapsible Economic Model */}
+        <div
+          className="border rounded-xl overflow-hidden"
+          style={{ background: "var(--bg-paper)", borderColor: "var(--border-subtle)" }}
+        >
+          <button
+            type="button"
+            className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            onClick={() => setOpenEcon((v) => !v)}
+          >
+            <span className="font-semibold text-[11px] flex items-center gap-1.5">
+              {openEcon ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              Экономика (CAPEX / OPEX)
+            </span>
+            <span className="num text-[10px]" style={{ color: "var(--text-muted)" }}>
+              Lang {doc.cost_model.lang_factor}
+            </span>
           </button>
+          {openEcon && (
+            <div className="px-3 pb-3 pt-1 space-y-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+              <div className="grid grid-cols-3 gap-1.5">
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>a ($)</span>
+                  <input
+                    type="number"
+                    className="cad-input w-full num"
+                    value={doc.cost_model.exchanger_cost.a}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        cost_model: {
+                          ...d.cost_model,
+                          exchanger_cost: { ...d.cost_model.exchanger_cost, a: Number(e.target.value) },
+                        },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>b</span>
+                  <input
+                    type="number"
+                    className="cad-input w-full num"
+                    value={doc.cost_model.exchanger_cost.b}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        cost_model: {
+                          ...d.cost_model,
+                          exchanger_cost: { ...d.cost_model.exchanger_cost, b: Number(e.target.value) },
+                        },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>c</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    className="cad-input w-full num"
+                    value={doc.cost_model.exchanger_cost.c}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        cost_model: {
+                          ...d.cost_model,
+                          exchanger_cost: { ...d.cost_model.exchanger_cost, c: Number(e.target.value) },
+                        },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Ставка %</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="cad-input w-full num"
+                    value={Number((doc.cost_model.interest_rate * 100).toFixed(2))}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        cost_model: { ...d.cost_model, interest_rate: Number(e.target.value) / 100 },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Срок (лет)</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="cad-input w-full num"
+                    value={doc.cost_model.lifetime_years}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        cost_model: { ...d.cost_model, lifetime_years: Math.max(0.5, Number(e.target.value) || 5) },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Lang F.</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    className="cad-input w-full num"
+                    value={doc.cost_model.lang_factor}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        cost_model: { ...d.cost_model, lang_factor: Math.max(0.1, Number(e.target.value) || 1) },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <div className="flex items-center justify-between pt-0.5 gap-2">
+                <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Аннуитет:</span>
+                <select
+                  className="cad-input text-[10.5px]"
+                  value={doc.settings.annualization_mode ?? "StandardCrf"}
+                  onChange={(e) =>
+                    onUpdateDocument((d) => ({
+                      ...d,
+                      settings: {
+                        ...d.settings,
+                        annualization_mode: e.target.value as AnnualizationMode,
+                      },
+                    }))
+                  }
+                >
+                  <option value="StandardCrf">CRF Смита (стандарт)</option>
+                  <option value="HintLegacy">HINT 2.2 (совместимость)</option>
+                </select>
+              </div>
+              <button className="cad-btn w-full justify-center" onClick={() => onOpenCostWizard(null)}>
+                <DollarSign size={12} /> Мастер стоимости и таблица Ланга
+              </button>
+            </div>
+          )}
         </div>
 
+        {/* Collapsible Ahmad–Smith 1-2 Shells & Temperature Scale */}
         <div
-          className="border rounded-xs p-2 space-y-1.5"
-          style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+          className="border rounded-xl overflow-hidden"
+          style={{ background: "var(--bg-paper)", borderColor: "var(--border-subtle)" }}
         >
-          <div className="font-semibold text-[11px]">Целеуказание секций 1–2 (Ahmad–Smith)</div>
-          <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
-            <input
-              type="checkbox"
-              checked={doc.settings.use_1_2_shells}
-              onChange={(e) =>
-                onUpdateDocument((d) => ({
-                  ...d,
-                  settings: { ...d.settings, use_1_2_shells: e.target.checked },
-                }))
-              }
-            />
-            Учитывать кожухотрубчатые 1–2 в CAPEX
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
-            <input
-              type="checkbox"
-              checked={doc.settings.split_capex_above_below}
-              onChange={(e) =>
-                onUpdateDocument((d) => ({
-                  ...d,
-                  settings: { ...d.settings, split_capex_above_below: e.target.checked },
-                }))
-              }
-            />
-            Раздельный CAPEX (Выше / Ниже пинча)
-          </label>
-          <div className="grid grid-cols-2 gap-1.5">
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Критерий X_P</span>
-              <input
-                type="number"
-                step="0.02"
-                min={0.5}
-                max={0.98}
-                className="cad-input w-full num"
-                value={doc.settings.x_p}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    settings: { ...d.settings, x_p: Number(e.target.value) || 0.9 },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>A_секц,max (м²)</span>
-              <input
-                type="number"
-                step="50"
-                className="cad-input w-full num"
-                value={doc.settings.max_shell_area}
-                onChange={(e) =>
-                  onUpdateDocument((d) => ({
-                    ...d,
-                    settings: { ...d.settings, max_shell_area: Math.max(10, Number(e.target.value) || 500) },
-                  }))
-                }
-              />
-            </label>
-          </div>
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Шкала температур:</span>
-            <select
-              className="cad-input"
-              value={doc.project.temperature_scale}
-              onChange={(e) =>
-                onUpdateDocument((d) => ({
-                  ...d,
-                  project: {
-                    ...d.project,
-                    temperature_scale: e.target.value as "Celsius" | "Kelvin",
-                  },
-                }))
-              }
-            >
-              <option value="Celsius">°C (Цельсий)</option>
-              <option value="Kelvin">K (Кельвин)</option>
-            </select>
-          </div>
+          <button
+            type="button"
+            className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            onClick={() => setOpenShells((v) => !v)}
+          >
+            <span className="font-semibold text-[11px] flex items-center gap-1.5">
+              {openShells ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              Секции 1–2 (Ahmad–Smith) и шкала
+            </span>
+            <span className="num text-[10px]" style={{ color: "var(--text-muted)" }}>
+              {uT}
+            </span>
+          </button>
+          {openShells && (
+            <div className="px-3 pb-3 pt-1.5 space-y-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+              <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={doc.settings.use_1_2_shells}
+                  onChange={(e) =>
+                    onUpdateDocument((d) => ({
+                      ...d,
+                      settings: { ...d.settings, use_1_2_shells: e.target.checked },
+                    }))
+                  }
+                />
+                Учитывать кожухотрубчатые 1–2 в CAPEX
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={doc.settings.split_capex_above_below}
+                  onChange={(e) =>
+                    onUpdateDocument((d) => ({
+                      ...d,
+                      settings: { ...d.settings, split_capex_above_below: e.target.checked },
+                    }))
+                  }
+                />
+                Раздельный CAPEX (Выше / Ниже пинча)
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>Критерий X_P</span>
+                  <input
+                    type="number"
+                    step="0.02"
+                    min={0.5}
+                    max={0.98}
+                    className="cad-input w-full num"
+                    value={doc.settings.x_p}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        settings: { ...d.settings, x_p: Number(e.target.value) || 0.9 },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>A_секц,max (м²)</span>
+                  <input
+                    type="number"
+                    step="50"
+                    className="cad-input w-full num"
+                    value={doc.settings.max_shell_area}
+                    onChange={(e) =>
+                      onUpdateDocument((d) => ({
+                        ...d,
+                        settings: { ...d.settings, max_shell_area: Math.max(10, Number(e.target.value) || 500) },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Шкала температур:</span>
+                <select
+                  className="cad-input"
+                  value={doc.project.temperature_scale}
+                  onChange={(e) =>
+                    onUpdateDocument((d) => ({
+                      ...d,
+                      project: {
+                        ...d.project,
+                        temperature_scale: e.target.value as "Celsius" | "Kelvin",
+                      },
+                    }))
+                  }
+                >
+                  <option value="Celsius">°C (Цельсий)</option>
+                  <option value="Kelvin">K (Кельвин)</option>
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="text-[11px] px-1" style={{ color: "var(--text-muted)" }}>
+        <div className="text-[11px] px-1 leading-relaxed" style={{ color: "var(--text-muted)" }}>
           Подсказка: кликните любой <b>поток</b> или <b>теплообменник</b> на схеме, чтобы увидеть его свойства и{" "}
           <b>T–Q профиль</b>.
         </div>

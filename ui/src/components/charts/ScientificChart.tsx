@@ -215,12 +215,12 @@ export const ScientificChart: React.FC<ScientificChartProps> = ({
 
   return (
     <div
-      className="flex flex-col border rounded-sm overflow-hidden"
-      style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
+      className="flex flex-col border rounded-xl overflow-hidden"
+      style={{ background: "var(--bg-paper)", borderColor: "var(--border-subtle)" }}
     >
       {(title || extraHeader || exportFileName) && (
         <div
-          className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b"
+          className="flex items-center justify-between gap-2 px-3 py-2 border-b"
           style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
           <div className="min-w-0">
@@ -235,18 +235,33 @@ export const ScientificChart: React.FC<ScientificChartProps> = ({
               </div>
             )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {extraHeader}
             {exportFileName && (
               <>
-                <button className="cad-btn" onClick={handleExportSvg} title="Экспорт в автономный векторный SVG (все цвета и шрифты встроены)">
-                  <Download size={12} /> SVG
+                <button
+                  type="button"
+                  className="cad-btn-ghost h-6 px-2 text-[11px] num"
+                  onClick={handleExportSvg}
+                  title="Экспорт в автономный векторный SVG (все цвета и шрифты встроены)"
+                >
+                  <Download size={11} /> SVG
                 </button>
-                <button className="cad-btn" onClick={handleExportPng} title="Экспорт в чёткий PNG высокого разрешения (3×)">
-                  <Image size={12} /> PNG
+                <button
+                  type="button"
+                  className="cad-btn-ghost h-6 px-2 text-[11px] num"
+                  onClick={handleExportPng}
+                  title="Экспорт в чёткий PNG высокого разрешения (3×)"
+                >
+                  <Image size={11} /> PNG
                 </button>
                 {!compact && (
-                  <button className="cad-btn" onClick={handleExportCsv} title="Экспорт данных в CSV">
+                  <button
+                    type="button"
+                    className="cad-btn-ghost h-6 px-2 text-[11px] num"
+                    onClick={handleExportCsv}
+                    title="Экспорт данных в CSV"
+                  >
                     CSV
                   </button>
                 )}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, SlidersHorizontal, X } from "lucide-react";
 import { previewParametricExchanger } from "../../api/tauriBridge";
 import {
@@ -524,31 +524,36 @@ export const ExchangerSpecModal: React.FC<ExchangerSpecModalProps> = ({
   };
 
   const hasErrors = preview?.issues.some((i) => i.severity === "Error") ?? false;
+  const backdropDownRef = useRef(false);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropDownRef.current) onClose();
+        backdropDownRef.current = false;
       }}
     >
       <div
-        className="w-full max-w-3xl max-h-[90vh] flex flex-col border rounded-sm shadow-2xl overflow-hidden"
+        className="w-full max-w-3xl max-h-[90vh] flex flex-col border rounded-xl shadow-2xl overflow-hidden"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
       >
         {/* Header */}
         <div
-          className="px-3 py-2 border-b flex items-center justify-between shrink-0"
-          style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+          className="studio-header px-4 py-2.5 border-b flex items-center justify-between shrink-0"
+          style={{ borderColor: "var(--border)" }}
         >
           <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-            <SlidersHorizontal size={13} />
+            <SlidersHorizontal size={13} style={{ color: "var(--accent)" }} />
             {exchangerId !== null
               ? `Спецификация теплообменника E${exchangerId} (HINT Dialog 138)`
               : "Новый теплообменник — Параметрическая спецификация (HINT Dialog 138)"}
           </span>
-          <button className="cad-btn" onClick={onClose}>
-            <X size={13} />
+          <button type="button" className="cad-btn-ghost w-7 h-7 justify-center px-0" onClick={onClose}>
+            <X size={14} />
           </button>
         </div>
 

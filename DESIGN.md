@@ -1,45 +1,55 @@
 # Hitori — Design System (`DESIGN.md`)
 
 > **Product:** **Hitori** — Engineering CAD Desktop Workstation for Pinch Analysis & Heat Exchanger Network (HEN) Synthesis (`Tauri v2` + `React 19` + `TypeScript` + `Tailwind CSS v4`).
-> **Design Philosophy:** *Precision Engineering Paper* — high-density, crisp, low-fatigue scientific CAD workstation inspired by classic process engineering software (HINT 2.2, Aspen Energy Analyzer) elevated to modern desktop clarity (Linear, VS Code, Figma). **Never** a generic consumer SaaS dashboard.
+> **Design Philosophy:** *Canvas-First Studio × Luminous Technical Paper* — high-density, low-fatigue scientific CAD workstation combining classic process engineering clarity (HINT 2.2, Aspen Energy Analyzer) with modern desktop studio ergonomics (Linear, Figma, Vercel). **Never** a generic neon consumer SaaS dashboard.
 
 ---
 
-## 1. Visual Direction & Layout Principles
+## 1. Visual Direction & Layout Principles (Modern Studio Shell)
 
-* **Full-Viewport Desktop Shell (`100vw × 100vh`, `overflow: hidden`):** Zero outer page scrolling. All data views live inside independently scrollable docks and zoomable SVG canvases.
-* **Spatial Hierarchy:**
-  1. **Menu Bar + Compact Toolbar** (top): file actions, `Undo/Redo`, global $\Delta T_{\min}$, quick synthesis modes, chart view toggles, `Split View`, `Hitori AI` (`Ctrl+I`), report export.
-  2. **Left Dock (`ProjectExplorer`)**: collapsible tree of streams, utilities, heat exchangers, splits, loops/paths, integrity areas + compact KPI target summary.
-  3. **Center Multi-Tab Canvas (with Split View)**: `GridDiagramCanvas` (primary) + 8 engineering charts (`ScientificChart` / `EngineeringCharts`). Must always claim the largest visual area.
-  4. **Right Dock (`280–620 px`, draggable resizer)**: segmented switch between **Инспектор** (selected object properties + live $T$-$Q$ profile) and **Hitori AI** (chat, screenshot paste, Before/After KPI diff cards, API/MCP settings).
-  5. **Bottom Dock (collapsible, 7 tabs)**: high-density data tables (`Потоки`, `ТО`, `Утилиты`, `Диагностика`, `RPA`, `Петли/NAM`, `База vs Текущая`).
-  6. **Status Bar** (bottom): live synthesis progress (`Pinch`, `Q_H`, `Q_C`, `ТО / N_min`, `ΔTAC`, active mode/toast).
-* **Surface Elevation Model:** Flat, crisp `1px` borders (`--border`, `--border-subtle`) and subtle tonal stepping (`--bg-chrome` → `--bg-panel` → `--bg-paper`) rather than heavy drop shadows or blur glassmorphism. Shadows are reserved strictly for modals, popovers, and context menus.
+* **Maximized Full-Viewport Desktop Shell (`100vw × 100vh`, `"maximized": true`, `overflow: hidden`):** Zero outer page scrolling. Standard Windows title bar and taskbar are preserved while giving maximum screen area to engineering work.
+* **Solo Launch Screen (`isLaunchScreen`):** On startup with `0` streams, renders **only** a centered Launch Card over `.canvas-paper-grid` (Hitori logo, `ΔT_min` summary, theme toggle, `+ Добавить поток…`, `Мастер проекта…`, `Открыть .hitori / .int`, `Демо-проект`, `Недавние файлы`, and `Открыть рабочую станцию →`). Automatically transitions into the full workbench as soon as streams exist, a project/demo is loaded, a draft is restored, or `Ctrl+I` is pressed.
+* **Spatial Hierarchy (Workbench Mode):**
+  1. **Unified `44 px` Studio Header (`.studio-header`):** Single non-overflowing top bar (verified down to `1280×800`) replacing legacy multi-row chrome:
+     - *Left:* Logo + 2-column categorized `Меню ▾` popover + Save (with dirty indicator) / `Undo` / `Redo` + project title + active Integrity Area badge.
+     - *Center:* Segmented view switcher (`Сетка ТО`, `СК`, `БСК`, `Каскад`, `DFP`) + `Ещё ▾` overflow menu (`Супертаргетинг`, `Эксергия`, `Реконструкция`, `Чувствительность`, `More Plots`).
+     - *Right:* Compact `ΔT_min` pill (`Опт.`) + `Мастера ▾` menu + `Сплит` toggle + Light/Dark theme toggle + subtle gradient `Hitori AI` pill button (`Ctrl+I`).
+  2. **Single-Source Slim KPI Strip (`32 px`):** Above the central canvas whenever `streams.length > 0` (`Пинч`, `Q_H,min`, `Q_C,min`, `A_min 1–1/1–2`, `N_min / Секции`, `TAC`, optional `ΔTAC` baseline delta, RPA/cross-pinch status). Never duplicate KPI blocks in `ProjectExplorer`.
+  3. **Left Dock (`ProjectExplorer`, `212 px` / collapses to `34 px` vertical rail):** Project tree + 2×2 `Модули` quick grid (`PDM`, `Цены / Ланг`, `Зоны`, `Отчёт`) + `+ Поток` / `+ Утилита` footer.
+  4. **Center Multi-Tab Canvas (with Split View):** `GridDiagramCanvas` with centered floating translucent `.floating-dock` toolbar over `.canvas-paper-grid` + 8 engineering charts (`ScientificChart` / `EngineeringCharts`). When `Split View` is active, a `30 px` secondary view bar appears above the right split pane.
+  5. **Contextual Right Edge Rail (`36 px` collapsed by default → `336 px` open, draggable `280–620 px`):** Collapsed rail exposes expand button, gradient `Hitori AI` sparkle trigger, and vertical `Инспектор · Свойства` trigger. Auto-opens on `"inspector"` whenever any stream, exchanger, or utility is selected (`handleSelectEntity`).
+  6. **Bottom Dock (`196 px` default, single-row `36 px` non-wrapping pill tabs, collapses to `Таблицы ▲` in `26 px` Status Bar):** 7 tabs (`Потоки`, `ТО`, `Утилиты`, `Диагностика`, `RPA`, `Петли / NAM`, `Сравнение`).
+* **Surface Elevation Model:** Crisp `1px` borders (`--border`, `--border-subtle`) and subtle tonal stepping (`--bg-chrome` → `--bg-panel` → `--bg-paper`) with soft shadows reserved strictly for floating canvas docks (`--shadow-float`), popovers (`--shadow-popover`), and `rounded-xl` modals.
 
 ---
 
 ## 2. Color Tokens (Exact Source: `ui/src/index.css`)
 
-Both themes are mandatory. **Light (`Engineering Paper`)** is the default because white technical backgrounds maximize readability for thin lines, temperature labels, and exported vector figures.
+Both themes are mandatory. **Light (`Engineering Paper`)** is the default because clean white technical surfaces maximize readability for thin lines, temperature labels, and exported vector figures.
 
-### 2.1. Surfaces, Chrome & Typography
+### 2.1. Surfaces, Chrome & Studio Gradients
 
 | Role | CSS Variable | Light (`Engineering Paper`) | Dark (`Graphite Dark`) | Usage |
 | :--- | :--- | :--- | :--- | :--- |
-| App Chrome | `--bg-chrome` | `#f1f5f9` | `#0f172a` | Outer shell, toolbar strip, split dividers |
-| Dock Panel | `--bg-panel` | `#f8fafc` | `#131c2e` | Left/Right/Bottom dock backgrounds |
-| Section / Table Header | `--bg-header` | `#e2e8f0` | `#1e293b` | Sticky table headers, panel headers |
-| Engineering Canvas / Paper | `--bg-paper` | `#ffffff` | `#0b1120` | Grid Diagram, plots, active tabs, cards |
-| Hover Surface | `--bg-hover` | `#e2e8f0` | `#1e293b` | Interactive row/button hover |
-| Selected Surface | `--bg-selected` | `#dbeafe` | `rgba(37, 99, 235, 0.25)` | Selected row, active toggle button |
-| Input Field | `--bg-input` | `#ffffff` | `#0f172a` | Text/number fields & selects |
-| Primary Border | `--border` | `#cbd5e1` | `#334155` | Panel edges, buttons, inputs |
-| Subtle Grid / Divider | `--border-subtle` | `#e2e8f0` | `#1e293b` | Table cell dividers, hairline separators |
+| App Chrome | `--bg-chrome` | `#f4f6fb` | `#0b1120` | Outer shell, split dividers |
+| Dock Panel | `--bg-panel` | `#f8fafd` | `#10182b` | Left/Right/Bottom dock backgrounds |
+| Section / Table Header | `--bg-header` | `#eef2f8` | `#162036` | Sticky table headers, panel strips |
+| Engineering Canvas / Paper | `--bg-paper` | `#ffffff` | `#0c1322` | Grid Diagram, plots, active tabs, cards |
+| Hover Surface | `--bg-hover` | `#edf1f7` | `#1c2842` | Interactive row/button hover |
+| Selected Surface | `--bg-selected` | `#e0ecff` | `rgba(59, 130, 246, 0.22)` | Selected row, active toggle button |
+| Input Field | `--bg-input` | `#ffffff` | `#0b1120` | Text/number fields & selects |
+| Primary Border | `--border` | `#d5dde8` | `#28354e` | Panel edges, buttons, inputs |
+| Subtle Grid / Divider | `--border-subtle` | `#e6ecf4` | `#1b263d` | Table cell dividers, card borders |
 | Primary Text | `--text-main` | `#0f172a` | `#f1f5f9` | Titles, data values, stream labels |
 | Secondary Text | `--text-secondary` | `#334155` | `#cbd5e1` | Table headers, labels, metadata |
 | Muted Text | `--text-muted` | `#64748b` | `#94a3b8` | Units, hints, secondary annotations |
-| Primary Interactive Accent | `--accent` / `--accent-hover` | `#1d4ed8` / `#1e40af` | `#3b82f6` / `#60a5fa` | Primary CTA, focus ring, active tab top bar |
+| Primary Interactive Accent | `--accent` / `--accent-hover` | `#1d4ed8` / `#1e40af` | `#3b82f6` / `#60a5fa` | Primary CTA, focus ring, active pill |
+| Soft Accent Tint | `--accent-soft` | `rgba(37, 99, 235, 0.1)` | `rgba(59, 130, 246, 0.18)` | Active badges, subtle selection pills |
+| Studio Header Gradient | `--bg-header-grad` | `#ffffff → #f8faff → #eef2ff → #f0f9ff` | `#0c1322 → #10182c → #171e3a → #0f1d32` | `44 px` unified header & modal headers |
+| AI Accent Gradient | `--bg-ai-grad` / `--bg-ai-grad-hover` | `#1d4ed8 → #4338ca → #0284c7` | `#2563eb → #4f46e5 → #0284c7` | `Hitori AI` pill button & icon badge |
+| AI Subtle Surface & Glow | `--bg-ai-subtle` / `--bg-hero-glow` | low-opacity indigo/sky wash | low-opacity indigo/sky wash | AI panel header, launch card highlight |
+| Floating Dock / Segmented | `--bg-float` / `--bg-segmented` | `rgba(255,255,255,0.93)` / `rgba(226,232,240,0.62)` | `rgba(16,24,43,0.92)` / `rgba(30,41,59,0.72)` | `.floating-dock` & segmented switchers |
+| Canvas Dot Grid | `--dot-grid` | `#e2e8f0` | `#1c2740` | `.canvas-paper-grid` subtle engineering dots |
 
 ### 2.2. Thermodynamic Semantic Colors (STRICT — Do Not Repurpose)
 
@@ -63,21 +73,21 @@ In chemical engineering & pinch analysis, colors carry **physical meaning**. Nev
 * **Engineering Monospace (`.num`):** `"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace` with `font-variant-numeric: tabular-nums`.
 * **Rules:**
   * Every temperature, duty (`кВт`), heat capacity flowrate (`CP`), area (`м²`), cost (`$`, `$/год`), ΔT, and coordinate **must** use `.num` (tabular numerals) and right-alignment in tables.
-  * Keep labels concise in Russian (`ru-RU`); avoid wrapping table headers or button captions (`white-space: nowrap`).
+  * Keep labels concise in Russian (`ru-RU`); avoid wrapping table headers, bottom-dock tabs (`whitespace-nowrap shrink-0`), or button captions.
   * `user-select: none` on window chrome, buttons, and SVG canvas; `user-select: text` on inputs, tables/selectable inspection text, and AI responses.
 
 ---
 
-## 4. Component & Density Standards
+## 4. Component, Tailwind v4 Cascade & Density Standards
 
-* **Radii:** Compact CAD radii — `3px`–`4px` for inputs/buttons/tabs, `6px`–`8px` for modals and AI cards. Avoid pill-heavy consumer rounding except for tiny status badges.
-* **Controls:**
-  * `.cad-input`: `1px` border, `2px 6px` padding, `12px`, crisp `1px` `--accent` focus ring.
-  * `.cad-btn`: `3px 8px` padding, `11.5px`, `font-weight: 500`, `4px` icon-text gap (`lucide-react` `13–15px` icons with `strokeWidth={1.75}`).
-  * `.cad-table`: sticky header (`--bg-header`), compact cell padding (`3px 7px`), subtle gridlines, hover and `.selected` row highlight.
+* **Critical Tailwind CSS v4 Cascade Rule (`ui/src/index.css`):**
+  * **ALWAYS** wrap custom component classes (`.cad-btn`, `.cad-btn-ghost`, `.cad-input`, `.cad-table`, `.ai-pill-btn`, `.floating-dock`, `.studio-header`, `.studio-popover`, `.canvas-paper-grid`) inside **`@layer components { ... }`**. Unlayered CSS overrides Tailwind v4 `@layer utilities` (`px-0`, `w-6`, `w-7`) and can squash SVG icons inside square icon-only buttons!
+  * Keep `.cad-btn svg, .cad-btn-ghost svg { flex-shrink: 0; }`.
+  * When using Tailwind `border` / `border-*` in dark-themed surfaces, explicitly set `borderColor: "var(--border)"` or `"var(--border-subtle)"` (Tailwind v4 defaults border color to `currentColor` when omitted).
+* **Radii:** Compact CAD radii — `5px`–`6px` for inputs/buttons/tabs, `10px`–`12px` (`rounded-xl`) for floating docks, popovers, chart cards, and modals.
 * **Modals & Popovers:**
-  * High-clarity modal header with title + close `×`, scrollable form body, right-aligned action footer (`Отмена` + primary CTA).
-  * **Mandatory Backdrop Rule:** Close on backdrop only when both `onMouseDown` and `onClick` target the backdrop element itself (prevents closing while dragging text selection inside an input).
+  * Unified `rounded-xl` shell with `.studio-header` title bar + close `×`, `bg-slate-950/40 backdrop-blur-[2px]` scrim, scrollable body, and right-aligned action footer.
+  * **Mandatory Backdrop Rule:** Close on backdrop only when both `onMouseDown` and `onClick` target the backdrop element itself (prevents accidental close while dragging text selection inside an input).
 * **Grid Diagram & Scientific Charts (SVG):**
   * Must look publication-ready on `#ffffff` background and survive standalone SVG + PNG 3× export (`ui/src/utils/svgExport.ts`) and `@media print`.
   * Maintain visual clarity for tilted HX connectors, branch split labels (`% | CP`), pinch dashed lines, and loop `±ΔQ` highlights.
@@ -86,7 +96,7 @@ In chemical engineering & pinch analysis, colors carry **physical meaning**. Nev
 
 ## 5. Explicit Anti-Patterns (Avoid in All Redesigns)
 
-* **No generic AI SaaS aesthetics:** No purple/cyan glowing gradients, glassmorphic dark cards, giant hero banners, or oversized `p-6` padding that steals space from the Grid Diagram.
+* **No generic AI SaaS clutter:** Keep AI gradients strictly scoped to subtle studio accents (`--bg-ai-grad`, `--bg-ai-subtle`, `--bg-header-grad`) — never loud neon cards, giant hero banners, or oversized `p-6` padding that steals space from the Grid Diagram.
 * **No decorative color collisions:** Never style ordinary buttons/charts in red or amber where engineers expect "Hot stream" or "Pinch warning".
 * **No heavy component libraries:** Do not install MUI, Ant Design, Chakra, etc. Keep the frontend lean on Tailwind CSS v4 + `lucide-react` + custom SVG (`index.js` initial chunk stays `< 220 kB` via `React.lazy` and Vite `manualChunks`).
 * **No logic duplication:** Never compute LMTD, PTA, cost, or feasibility inside React components — always call Rust (`ui/src/api/tauriBridge.ts`).

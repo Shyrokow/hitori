@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ChevronDown,
   ClipboardPaste,
   Download,
   Flame,
@@ -65,6 +66,7 @@ interface BottomDockProps {
   baseline?: NetworkBaseline | null;
   onPinBaseline?: () => void;
   onClearBaseline?: () => void;
+  onCollapse?: () => void;
 }
 
 const InlineTextCell: React.FC<{
@@ -156,6 +158,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   baseline = null,
   onPinBaseline,
   onClearBaseline,
+  onCollapse,
 }) => {
   const [tab, setTab] = useState<BottomTab>("streams");
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
@@ -334,66 +337,93 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       className="flex flex-col h-full border-t overflow-hidden"
       style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
     >
-      {/* Tab bar + context actions */}
+      {/* Single-Row Non-Wrapping Tab Bar + Context Actions */}
       <div
-        className="flex items-center justify-between px-2 border-b shrink-0"
-        style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
+        className="h-[36px] flex items-center justify-between gap-2 px-2.5 border-b shrink-0"
+        style={{ background: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 py-1">
           {(
             [
-              ["streams", `Таблица потоков (${doc.project.streams.length})`],
-              ["exchangers", `Таблица ТО (${doc.exchangers.length})`],
+              ["streams", `Потоки (${doc.project.streams.length})`],
+              ["exchangers", `ТО (${doc.exchangers.length})`],
               ["utilities", `Утилиты (${doc.utilities.length})`],
-              ["diagnostics", `Диагностика (${errCount} / ${warnCount})`],
-              ["rpa", "Остающаяся задача (RPA)"],
-              ["loops", `Петли (${loops.length}), Пути (${paths.length}) и NAM`],
-              ["compare", baseline ? "Сравнение (📌 База)" : "Сравнение (База)"],
+              ["diagnostics", `Диагностика (${errCount}/${warnCount})`],
+              ["rpa", "RPA"],
+              ["loops", `Петли / NAM (${loops.length})`],
+              ["compare", baseline ? "Сравнение · База" : "Сравнение"],
             ] as [BottomTab, string][]
-          ).map(([k, lbl]) => (
-            <button
-              key={k}
-              onClick={() => setTab(k)}
-              className="px-2.5 py-1.5 text-[11px] font-semibold border-b-2 transition-colors cursor-pointer"
-              style={{
-                borderColor: tab === k ? "var(--accent)" : "transparent",
-                background: tab === k ? "var(--bg-paper)" : "transparent",
-                color:
-                  k === "diagnostics" && errCount > 0
+          ).map(([k, lbl]) => {
+            const isAct = tab === k;
+            const isDiagErr = k === "diagnostics" && errCount > 0;
+            const isDiagWarn = k === "diagnostics" && errCount === 0 && warnCount > 0;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className="h-[26px] px-2.5 rounded-md text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 border"
+                style={{
+                  background: isAct ? "var(--bg-paper)" : "transparent",
+                  borderColor: isAct ? "var(--border)" : "transparent",
+                  color: isDiagErr
                     ? "var(--danger)"
-                    : tab === k
-                    ? "var(--accent)"
+                    : isAct
+                    ? "var(--text-main)"
                     : "var(--text-secondary)",
-              }}
-            >
-              {lbl}
-            </button>
-          ))}
+                  fontWeight: isAct ? 600 : 500,
+                  boxShadow: isAct ? "0 1px 2px rgba(15,23,42,0.06)" : "none",
+                }}
+              >
+                {isDiagErr && (
+                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--danger)" }} />
+                )}
+                {isDiagWarn && (
+                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--pinch)" }} />
+                )}
+                <span>{lbl}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-1 py-0.5">
+        <div className="flex items-center gap-1 shrink-0">
           {tab === "streams" && (
             <>
               {pasteFeedback && (
-                <span className="text-[10.5px] font-semibold mr-1" style={{ color: "var(--accent)" }}>
+                <span className="text-[10.5px] font-semibold mr-1 whitespace-nowrap" style={{ color: "var(--accent)" }}>
                   {pasteFeedback}
                 </span>
               )}
               <button
-                className="cad-btn cad-btn-primary"
+                type="button"
+                className="cad-btn cad-btn-primary h-[25px] px-2 text-[11px]"
                 onClick={() => onOpenStreamEditor(null, true)}
                 title="Открыть мастер добавления потока (m·cp, Q, фазовый переход, формула H(T))"
               >
-                <Plus size={11} /> Новый поток…
-              </button>
-              <button className="cad-btn" onClick={() => addStream(true)} style={{ color: "var(--hot)" }}>
-                + Гор.
-              </button>
-              <button className="cad-btn" onClick={() => addStream(false)} style={{ color: "var(--cold)" }}>
-                + Хол.
+                <Plus size={11} /> Поток
               </button>
               <button
-                className="cad-btn"
+                type="button"
+                className="cad-btn h-[25px] px-2 text-[11px]"
+                onClick={() => addStream(true)}
+                style={{ color: "var(--hot)" }}
+                title="Быстро добавить горячий поток"
+              >
+                + Гор
+              </button>
+              <button
+                type="button"
+                className="cad-btn h-[25px] px-2 text-[11px]"
+                onClick={() => addStream(false)}
+                style={{ color: "var(--cold)" }}
+                title="Быстро добавить холодный поток"
+              >
+                + Хол
+              </button>
+              <button
+                type="button"
+                className="cad-btn h-[25px] px-2 text-[11px]"
                 onClick={handlePasteExcel}
                 title="Вставить строки из Excel (колонки: Имя | T_s | T_t | ΔH или m·cp | h)"
               >
@@ -403,20 +433,41 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           )}
           {tab === "utilities" && (
             <>
-              <button className="cad-btn" onClick={() => addUtility("Hot")} style={{ color: "var(--hot)" }}>
+              <button
+                type="button"
+                className="cad-btn h-[25px] px-2 text-[11px]"
+                onClick={() => addUtility("Hot")}
+                style={{ color: "var(--hot)" }}
+              >
                 <Flame size={11} /> + Горячая
               </button>
-              <button className="cad-btn" onClick={() => addUtility("Cold")} style={{ color: "var(--cold)" }}>
+              <button
+                type="button"
+                className="cad-btn h-[25px] px-2 text-[11px]"
+                onClick={() => addUtility("Cold")}
+                style={{ color: "var(--cold)" }}
+              >
                 <Snowflake size={11} /> + Холодная
               </button>
             </>
           )}
           {tab === "loops" && (
             <button
-              className="cad-btn"
+              type="button"
+              className="cad-btn h-[25px] px-2 text-[11px]"
               onClick={() => saveExportedText("nam_matrix.dat", "NAM Matrix (.dat)", "dat", nam_dat)}
             >
               <Download size={11} /> Экспорт NAM (.dat)
+            </button>
+          )}
+          {onCollapse && (
+            <button
+              type="button"
+              className="cad-btn-ghost w-6 h-6 justify-center px-0 ml-0.5"
+              onClick={onCollapse}
+              title="Свернуть нижнюю панель таблиц"
+            >
+              <ChevronDown size={14} />
             </button>
           )}
         </div>
