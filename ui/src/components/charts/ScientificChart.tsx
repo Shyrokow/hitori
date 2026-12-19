@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Image } from "lucide-react";
 import { saveExportedText } from "../../api/tauriBridge";
+import { exportSvgToFile, exportSvgToPngFile } from "../../utils/svgExport";
 
 export interface ChartPoint {
   x: number;
@@ -181,17 +182,20 @@ export const ScientificChart: React.FC<ScientificChartProps> = ({
     }
   };
 
+  const buildExportOptions = () => ({
+    headerTitle: title,
+    headerSubtitle: subtitle,
+    legendItems: series.map((s) => ({ name: s.name, color: s.color, dashed: s.dashed })),
+  });
+
   const handleExportSvg = async () => {
     if (!svgRef.current) return;
-    const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    const serialized = new XMLSerializer().serializeToString(clone);
-    await saveExportedText(
-      `${exportFileName ?? "chart"}.svg`,
-      "Векторная графика SVG",
-      "svg",
-      serialized
-    );
+    await exportSvgToFile(svgRef.current, `${exportFileName ?? "chart"}.svg`, buildExportOptions());
+  };
+
+  const handleExportPng = async () => {
+    if (!svgRef.current) return;
+    await exportSvgToPngFile(svgRef.current, `${exportFileName ?? "chart"}.png`, buildExportOptions());
   };
 
   const handleExportCsv = async () => {
@@ -233,14 +237,19 @@ export const ScientificChart: React.FC<ScientificChartProps> = ({
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {extraHeader}
-            {!compact && exportFileName && (
+            {exportFileName && (
               <>
-                <button className="cad-btn" onClick={handleExportSvg} title="Экспорт в векторный SVG">
+                <button className="cad-btn" onClick={handleExportSvg} title="Экспорт в автономный векторный SVG (все цвета и шрифты встроены)">
                   <Download size={12} /> SVG
                 </button>
-                <button className="cad-btn" onClick={handleExportCsv} title="Экспорт данных в CSV">
-                  CSV
+                <button className="cad-btn" onClick={handleExportPng} title="Экспорт в чёткий PNG высокого разрешения (3×)">
+                  <Image size={12} /> PNG
                 </button>
+                {!compact && (
+                  <button className="cad-btn" onClick={handleExportCsv} title="Экспорт данных в CSV">
+                    CSV
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -499,7 +508,7 @@ export const ScientificChart: React.FC<ScientificChartProps> = ({
 
           {/* Interactive Hover Crosshair */}
           {hover && (
-            <g pointerEvents="none">
+            <g pointerEvents="none" data-export-ignore="true">
               <line
                 x1={hover.sx}
                 y1={pad.top}

@@ -266,6 +266,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               yLabel={`T (${uT})`}
               height={185}
               compact
+              exportFileName={`hx_E${hx.id}_tq_profile`}
               bands={
                 tpHot !== null && tpCold !== null
                   ? [{ axis: "y", from: tpCold, to: tpHot, fill: "var(--pinch-soft)", label: "Зона пинча" }]
