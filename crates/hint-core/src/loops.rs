@@ -713,6 +713,7 @@ fn propagate_stream_temperatures(hen: &mut HeatExchangerNetwork, stream_id: usiz
                 hen.exchangers[idx].t_hot_in = t_curr;
                 let t_out = t_curr - q / base_cp;
                 hen.exchangers[idx].t_hot_out = t_out;
+                hen.exchangers[idx].spec = None;
                 t_curr = t_out;
             }
         } else {
@@ -723,6 +724,7 @@ fn propagate_stream_temperatures(hen: &mut HeatExchangerNetwork, stream_id: usiz
                 hen.exchangers[idx].t_cold_in = t_curr;
                 let t_out = t_curr + q / base_cp;
                 hen.exchangers[idx].t_cold_out = t_out;
+                hen.exchangers[idx].spec = None;
                 t_curr = t_out;
             }
         }
@@ -746,6 +748,7 @@ fn propagate_stream_temperatures(hen: &mut HeatExchangerNetwork, stream_id: usiz
                         .unwrap_or(1.0),
                 };
                 hx.t_hot_out = hx.t_hot_in - hx.duty / (base_cp * frac);
+                hx.spec = None;
             } else if !is_hot
                 && let ExchangerSide::ProcessStream {
                     stream_id: sid,
@@ -763,6 +766,7 @@ fn propagate_stream_temperatures(hen: &mut HeatExchangerNetwork, stream_id: usiz
                         .unwrap_or(1.0),
                 };
                 hx.t_cold_out = hx.t_cold_in + hx.duty / (base_cp * frac);
+                hx.spec = None;
             }
         }
     }

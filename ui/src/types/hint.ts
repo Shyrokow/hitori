@@ -166,6 +166,54 @@ export type ExchangerSpec =
   | { ColdOutletTemp: number }
   | "TickOff";
 
+export type ExchangerSpecMode =
+  | "UserEnthalpy"
+  | "UserTemperatures"
+  | "ExhaustCold"
+  | "ExhaustHot";
+
+export type TempEndpointSpec =
+  | "Calculated"
+  | "StreamBoundary"
+  | { UserValue: number }
+  | { Pinch: number }
+  | { LinkedExchanger: number };
+
+export interface ParametricExchangerSpec {
+  mode: ExchangerSpecMode;
+  user_duty: number;
+  t_hot_in: TempEndpointSpec;
+  t_hot_out: TempEndpointSpec;
+  t_cold_in: TempEndpointSpec;
+  t_cold_out: TempEndpointSpec;
+}
+
+export interface PlaceParametricExchangerRequest {
+  exchanger_id: number | null;
+  name: string;
+  hot: ExchangerSide;
+  cold: ExchangerSide;
+  spec: ParametricExchangerSpec;
+  shells: number;
+}
+
+export interface ParametricPreviewResult {
+  is_solved: boolean;
+  duty: number;
+  t_hot_in: number;
+  t_hot_out: number;
+  t_cold_in: number;
+  t_cold_out: number;
+  dt_hot_end: number;
+  dt_cold_end: number;
+  dt_lm: number | null;
+  ft_factor: number | null;
+  area: number | null;
+  capital_cost: number;
+  operating_cost: number;
+  issues: HenIssue[];
+}
+
 export interface HeatExchanger {
   id: number;
   name: string;
@@ -178,6 +226,9 @@ export interface HeatExchanger {
   t_cold_out: number;
   shells: number;
   cost_override: CostCorrelation | null;
+  spec?: ParametricExchangerSpec | null;
+  cost_spec?: CostCorrelationSpec | null;
+  is_solved?: boolean;
 }
 
 export interface AnalysisSettings {

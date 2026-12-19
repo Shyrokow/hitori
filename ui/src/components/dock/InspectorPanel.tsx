@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Calculator, DollarSign, GitFork, Plus, Sigma, Trash2, Wrench } from "lucide-react";
+import { Calculator, DollarSign, GitFork, Plus, Sigma, SlidersHorizontal, Trash2, Wrench } from "lucide-react";
 import { evaluateEnthalpyFormula } from "../../api/tauriBridge";
 import {
   streamDh,
@@ -26,6 +26,7 @@ interface InspectorPanelProps {
   onOpenHtcWizard: (streamId: number) => void;
   onOpenCostWizard: (targetStreamId: number | null) => void;
   onOpenThermalVerify: (exchangerId: number) => void;
+  onOpenExchangerSpec: (exchangerId: number) => void;
   onSetSplit: (streamId: number, fractions: number[]) => Promise<void>;
 }
 
@@ -38,6 +39,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenHtcWizard,
   onOpenCostWizard,
   onOpenThermalVerify,
+  onOpenExchangerSpec,
   onSetSplit,
 }) => {
   const { document: doc, hen_eval, pinch, exchanger_profiles } = analysis;
@@ -118,7 +120,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   type="number"
                   className="cad-input w-full num"
                   value={Number(hx.duty.toFixed(2))}
-                  onChange={(e) => onUpdateExchanger({ ...hx, duty: Math.max(0.01, Number(e.target.value) || 1) })}
+                  onChange={(e) =>
+                    onUpdateExchanger({
+                      ...hx,
+                      duty: Math.max(0.01, Number(e.target.value) || 1),
+                      spec:
+                        hx.spec?.mode === "UserEnthalpy"
+                          ? { ...hx.spec, user_duty: Math.max(0.01, Number(e.target.value) || 1) }
+                          : null,
+                    })
+                  }
                 />
               </label>
               <label>
@@ -133,6 +144,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 />
               </label>
             </div>
+            <div className="flex items-center justify-between text-[10.5px] px-1.5 py-1 rounded-xs border" style={{ background: "var(--bg-paper)", borderColor: "var(--border-subtle)" }}>
+              <span style={{ color: "var(--text-muted)" }}>Режим спецификации:</span>
+              <span className="font-semibold" style={{ color: hx.spec ? "var(--accent)" : "var(--text-secondary)" }}>
+                {hx.spec?.mode === "UserEnthalpy"
+                  ? "Задана Q"
+                  : hx.spec?.mode === "UserTemperatures"
+                  ? "3 температуры"
+                  : hx.spec?.mode === "ExhaustCold"
+                  ? "Tick-Off Хол."
+                  : hx.spec?.mode === "ExhaustHot"
+                  ? "Tick-Off Гор."
+                  : "Фиксированный"}
+              </span>
+            </div>
+            <button
+              className="cad-btn cad-btn-primary w-full justify-center py-1.5"
+              onClick={() => onOpenExchangerSpec(hx.id)}
+            >
+              <SlidersHorizontal size={12} /> Спецификация ТО (режимы и температуры)…
+            </button>
           </div>
 
           {/* Computed KPI table */}

@@ -194,21 +194,7 @@ impl WorkspaceDocument {
             let _ = hen.set_split(sp.clone());
         }
         for hx in &self.exchangers {
-            let _ = hen.add_exchanger_explicit(
-                hx.name.clone(),
-                hx.hot,
-                hx.cold,
-                hx.duty,
-                hx.t_hot_in,
-                hx.t_hot_out,
-                hx.t_cold_in,
-                hx.t_cold_out,
-                hx.shells,
-            );
-            if let Some(last) = hen.exchangers.last_mut() {
-                last.id = hx.id;
-                last.cost_override = hx.cost_override;
-            }
+            hen.load_exchanger_raw(hx.clone());
         }
         hen
     }
