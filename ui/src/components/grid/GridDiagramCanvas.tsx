@@ -67,7 +67,11 @@ interface GridDiagramCanvasProps {
   onOpenCostWizard: (targetStreamId: number | null) => void;
   onOpenThermalVerify: (exchangerId: number) => void;
   onRemoveExchanger: (exchangerId: number) => void;
-  onMoveExchangerX: (exchangerId: number, diagramX: number | null) => void;
+  onMoveExchangerPos: (
+    exchangerId: number,
+    diagramXHot: number | null,
+    diagramXCold: number | null
+  ) => void;
   onRemoveStream: (streamId: number) => void;
   onRemoveUtility: (utilityId: number) => void;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
@@ -109,7 +113,7 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   onOpenCostWizard,
   onOpenThermalVerify,
   onRemoveExchanger,
-  onMoveExchangerX,
+  onMoveExchangerPos,
   onRemoveStream,
   onRemoveUtility,
   onApplyShift,
@@ -129,8 +133,14 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   const [manualSteps, setManualSteps] = useState<ShiftStep[]>([]);
   const [ctxMenu, setCtxMenu] = useState<GridContextMenu | null>(null);
 
-  // Horizontal drag-along-stream state for heat exchangers (60fps local preview)
-  const [dragHx, setDragHx] = useState<{ id: number; x: number } | null>(null);
+  // Horizontal drag-along-stream state for heat exchangers (independent hot/cold nodes + tilt!)
+  const [dragHx, setDragHx] = useState<{
+    id: number;
+    xHot: number;
+    xCold: number;
+    guideX: number;
+    snappedVertical: boolean;
+  } | null>(null);
   const justDraggedRef = useRef(false);
 
   // Keyboard Zoom shortcuts (Ctrl+=, Ctrl+-, Ctrl+0) independent of keyboard layout
@@ -400,41 +410,66 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     return [safeX1 + 14, safeX2 - 14];
   };
 
-  // Compute allowable drag [minX, maxX] along the stream(s) for an exchanger
-  const getExchangerDragBounds = (hx: (typeof doc.exchangers)[number]): [number, number] => {
-    const hb = getSideXBounds(hx.hot);
-    const cb = getSideXBounds(hx.cold);
-    if (hb && cb) {
-      const ovL = Math.max(hb[0], cb[0]);
-      const ovR = Math.min(hb[1], cb[1]);
-      if (ovR - ovL >= 24) {
-        return [ovL, ovR];
-      }
-      return [Math.min(hb[0], cb[0]), Math.max(hb[1], cb[1])];
-    }
-    if (hb) return hb;
-    if (cb) return cb;
-    return [X_LEFT + 18, X_RIGHT - 18];
-  };
-
+  // Independent dragging of HOT node, COLD node, or whole HX along stream(s) — HINT 2.2 style tilt!
   const startExchangerDrag = (
     e: React.MouseEvent,
     hx: (typeof doc.exchangers)[number],
-    startX: number
+    target: "hot" | "cold" | "both",
+    startXHot: number,
+    startXCold: number
   ) => {
-    if (e.button !== 0 || e.shiftKey || toolMode !== "select") return;
+    if (e.button !== 0 || e.shiftKey || toolMode === "split") return;
     e.stopPropagation();
-    const [minX, maxX] = getExchangerDragBounds(hx);
+
+    const hotBounds = getSideXBounds(hx.hot) ?? [X_LEFT + 14, X_RIGHT - 14];
+    const coldBounds = getSideXBounds(hx.cold) ?? [X_LEFT + 14, X_RIGHT - 14];
+    const clamp = (v: number, [lo, hi]: [number, number]) => Math.max(lo, Math.min(hi, v));
+    const SNAP_PX = 5;
+
     const startClientX = e.clientX;
     let moved = false;
-    let latestX = startX;
+    let latestHot = startXHot;
+    let latestCold = startXCold;
 
     const onMove = (ev: MouseEvent) => {
       const dxSvg = (ev.clientX - startClientX) / Math.max(0.2, zoom);
       if (!moved && Math.abs(dxSvg) < 3) return;
       moved = true;
-      latestX = Math.max(minX, Math.min(maxX, startX + dxSvg));
-      setDragHx({ id: hx.id, x: latestX });
+
+      let nextHot = startXHot;
+      let nextCold = startXCold;
+      let guideX = startXHot;
+      let snappedVertical = false;
+
+      if (target === "hot") {
+        nextHot = clamp(startXHot + dxSvg, hotBounds);
+        if (Math.abs(nextHot - startXCold) <= SNAP_PX && startXCold >= hotBounds[0] && startXCold <= hotBounds[1]) {
+          nextHot = startXCold;
+          snappedVertical = true;
+        }
+        nextCold = startXCold;
+        guideX = nextHot;
+      } else if (target === "cold") {
+        nextCold = clamp(startXCold + dxSvg, coldBounds);
+        if (Math.abs(nextCold - startXHot) <= SNAP_PX && startXHot >= coldBounds[0] && startXHot <= coldBounds[1]) {
+          nextCold = startXHot;
+          snappedVertical = true;
+        }
+        nextHot = startXHot;
+        guideX = nextCold;
+      } else {
+        // Move both nodes together while keeping each node on its own stream
+        const minDx = Math.max(hotBounds[0] - startXHot, coldBounds[0] - startXCold);
+        const maxDx = Math.min(hotBounds[1] - startXHot, coldBounds[1] - startXCold);
+        const effDx = maxDx >= minDx ? Math.max(minDx, Math.min(maxDx, dxSvg)) : dxSvg;
+        nextHot = clamp(startXHot + effDx, hotBounds);
+        nextCold = clamp(startXCold + effDx, coldBounds);
+        guideX = 0.5 * (nextHot + nextCold);
+      }
+
+      latestHot = nextHot;
+      latestCold = nextCold;
+      setDragHx({ id: hx.id, xHot: nextHot, xCold: nextCold, guideX, snappedVertical });
     };
 
     const onUp = () => {
@@ -446,7 +481,11 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
           justDraggedRef.current = false;
         }, 60);
         setDragHx(null);
-        onMoveExchangerX(hx.id, Number(latestX.toFixed(1)));
+        onMoveExchangerPos(
+          hx.id,
+          Number(latestHot.toFixed(1)),
+          Number(latestCold.toFixed(1))
+        );
       }
     };
 
@@ -454,38 +493,43 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  // Compute non-overlapping X coordinates for all placed heat exchangers
+  // Compute independent (xHot, xCold) coordinates for all placed heat exchangers
   const exchangerCoords = useMemo(() => {
     const raw = doc.exchangers.map((hx, idx) => {
       const res = hen_eval.exchangers.find((r) => r.exchanger_id === hx.id);
       if (dragHx && dragHx.id === hx.id) {
-        return { hx, res, x: dragHx.x, idx, isManual: true };
+        return { hx, res, xHot: dragHx.xHot, xCold: dragHx.xCold, idx, isManual: true };
       }
-      if (hx.diagram_x !== null && hx.diagram_x !== undefined && Number.isFinite(hx.diagram_x)) {
-        return {
-          hx,
-          res,
-          x: Math.max(X_LEFT + 14, Math.min(X_RIGHT - 14, hx.diagram_x)),
-          idx,
-          isManual: true,
-        };
-      }
+      const hasHotManual = hx.diagram_x_hot !== null && hx.diagram_x_hot !== undefined && Number.isFinite(hx.diagram_x_hot);
+      const hasColdManual = hx.diagram_x_cold !== null && hx.diagram_x_cold !== undefined && Number.isFinite(hx.diagram_x_cold);
+      const hasLegacyManual = hx.diagram_x !== null && hx.diagram_x !== undefined && Number.isFinite(hx.diagram_x);
+
       const midT = 0.5 * (hx.t_hot_in + hx.t_hot_out);
-      let xBase = tempToX(midT, "Hot");
-      // Keep heaters neatly left of pinch & coolers right of pinch unless cross-pinch
+      let xAuto = tempToX(midT, "Hot");
       if (hx.hot && "Utility" in hx.hot) {
-        xBase = Math.min(X_PINCH - 42, tempToX(0.5 * (hx.t_cold_in + hx.t_cold_out), "Cold"));
+        xAuto = Math.min(X_PINCH - 42, tempToX(0.5 * (hx.t_cold_in + hx.t_cold_out), "Cold"));
       } else if (hx.cold && "Utility" in hx.cold) {
-        xBase = Math.max(X_PINCH + 42, tempToX(midT, "Hot"));
+        xAuto = Math.max(X_PINCH + 42, tempToX(midT, "Hot"));
       }
-      return { hx, res, x: Math.max(X_LEFT + 28, Math.min(X_RIGHT - 28, xBase)), idx, isManual: false };
+      xAuto = Math.max(X_LEFT + 28, Math.min(X_RIGHT - 28, xAuto));
+
+      if (hasHotManual || hasColdManual || hasLegacyManual) {
+        const baseFallback = hasLegacyManual ? (hx.diagram_x as number) : xAuto;
+        const xHot = Math.max(X_LEFT + 14, Math.min(X_RIGHT - 14, hasHotManual ? (hx.diagram_x_hot as number) : baseFallback));
+        const xCold = Math.max(X_LEFT + 14, Math.min(X_RIGHT - 14, hasColdManual ? (hx.diagram_x_cold as number) : baseFallback));
+        return { hx, res, xHot, xCold, idx, isManual: true };
+      }
+
+      return { hx, res, xHot: xAuto, xCold: xAuto, idx, isManual: false };
     });
 
-    // De-overlap only auto-positioned exchangers so user-dragged positions stay pinned
-    const autoItems = raw.filter((item) => !item.isManual).sort((a, b) => a.x - b.x);
+    // De-overlap only auto-positioned exchangers so user-dragged nodes stay pinned
+    const autoItems = raw.filter((item) => !item.isManual).sort((a, b) => a.xHot - b.xHot);
     for (let i = 1; i < autoItems.length; i++) {
-      if (autoItems[i].x - autoItems[i - 1].x < 54) {
-        autoItems[i].x = Math.min(X_RIGHT - 24, autoItems[i - 1].x + 54);
+      if (autoItems[i].xHot - autoItems[i - 1].xHot < 54) {
+        const shifted = Math.min(X_RIGHT - 24, autoItems[i - 1].xHot + 54);
+        autoItems[i].xHot = shifted;
+        autoItems[i].xCold = shifted;
       }
     }
     return raw;
@@ -1265,24 +1309,24 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             );
           })}
 
-          {/* Live vertical drag guide when moving an exchanger along its stream */}
+          {/* Live vertical drag guide when moving an exchanger node along its stream */}
           {dragHx && (
             <line
               data-export-ignore="true"
-              x1={dragHx.x}
+              x1={dragHx.guideX}
               y1={24}
-              x2={dragHx.x}
+              x2={dragHx.guideX}
               y2={layout.totalH - 12}
-              stroke="var(--accent)"
-              strokeWidth={1.2}
+              stroke={dragHx.snappedVertical ? "var(--recovery)" : "var(--accent)"}
+              strokeWidth={dragHx.snappedVertical ? 1.6 : 1.1}
               strokeDasharray="4 3"
-              opacity={0.75}
+              opacity={0.8}
               pointerEvents="none"
             />
           )}
 
           {/* Placed Heat Exchangers */}
-          {exchangerCoords.map(({ hx, res, x }) => {
+          {exchangerCoords.map(({ hx, res, xHot, xCold }) => {
             const yHot = layout.yMap.get(sideKey(hx.hot));
             const yCold = layout.yMap.get(sideKey(hx.cold));
             const isSel = selected.kind === "exchanger" && selected.id === hx.id;
@@ -1305,12 +1349,11 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             const kind = res?.kind ?? "Recuperative";
 
             if (kind === "Recuperative" && yHot !== undefined && yCold !== undefined) {
+              const xMid = 0.5 * (xHot + xCold);
               const yMid = 0.5 * (yHot + yCold);
               return (
                 <g
                   key={`hx-${hx.id}`}
-                  className={toolMode === "select" ? "cursor-ew-resize" : "cursor-pointer"}
-                  onMouseDown={(e) => startExchangerDrag(e, hx, x)}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (justDraggedRef.current) return;
@@ -1332,61 +1375,90 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                     setCtxMenu({ kind: "exchanger", id: hx.id, label: `ТО #${hx.id} (${hx.name})`, x: e.clientX, y: e.clientY });
                   }}
                 >
-                  <line
-                    x1={x}
-                    y1={yHot}
-                    x2={x}
-                    y2={yCold}
-                    stroke={strokeCol}
-                    strokeWidth={loopSign || isSel ? 3 : 2}
-                  />
-                  {/* Hot node */}
-                  <circle cx={x} cy={yHot} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
-                  <text x={x} y={yHot + 3.5} textAnchor="middle" fontSize={fs} fontWeight={700} fill={strokeCol} className="num">
-                    {hx.id}
-                  </text>
-                  {/* Cold node */}
-                  <circle cx={x} cy={yCold} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
-                  <text x={x} y={yCold + 3.5} textAnchor="middle" fontSize={fs} fontWeight={700} fill={strokeCol} className="num">
-                    {hx.id}
-                  </text>
-                  {/* Duty badge at midpoint */}
-                  {format.showDutyBadges && (
-                    <>
-                      <rect
-                        x={x - 27}
-                        y={yMid - 9}
-                        width={54}
-                        height={17}
-                        rx={3}
-                        fill="var(--bg-paper)"
-                        stroke={strokeCol}
-                        strokeWidth={1}
-                      />
-                      <text x={x} y={yMid + 3} textAnchor="middle" fontSize={Math.max(8, fs - 0.5)} fontWeight={700} fill={strokeCol} className="num">
-                        {hx.duty.toFixed(0)}
-                      </text>
-                    </>
-                  )}
+                  {/* Connecting bar (tilts smoothly between xHot and xCold; dragging bar moves whole HX) */}
+                  <g
+                    className="cursor-ew-resize"
+                    onMouseDown={(e) => startExchangerDrag(e, hx, "both", xHot, xCold)}
+                  >
+                    <line
+                      x1={xHot}
+                      y1={yHot}
+                      x2={xCold}
+                      y2={yCold}
+                      stroke="transparent"
+                      strokeWidth={14}
+                    />
+                    <line
+                      x1={xHot}
+                      y1={yHot}
+                      x2={xCold}
+                      y2={yCold}
+                      stroke={strokeCol}
+                      strokeWidth={loopSign || isSel ? 3 : 2}
+                    />
+                    {/* Duty badge at midpoint */}
+                    {format.showDutyBadges && (
+                      <>
+                        <rect
+                          x={xMid - 27}
+                          y={yMid - 9}
+                          width={54}
+                          height={17}
+                          rx={3}
+                          fill="var(--bg-paper)"
+                          stroke={strokeCol}
+                          strokeWidth={1}
+                        />
+                        <text x={xMid} y={yMid + 3} textAnchor="middle" fontSize={Math.max(8, fs - 0.5)} fontWeight={700} fill={strokeCol} className="num">
+                          {hx.duty.toFixed(0)}
+                        </text>
+                      </>
+                    )}
+                  </g>
+
+                  {/* Hot node (drag independently left/right along hot stream!) */}
+                  <g
+                    className="cursor-ew-resize"
+                    onMouseDown={(e) => startExchangerDrag(e, hx, "hot", xHot, xCold)}
+                  >
+                    <title>Потяните влево/вправо, чтобы сдвинуть горячий узел ТО #{hx.id} по потоку</title>
+                    <circle cx={xHot} cy={yHot} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
+                    <text x={xHot} y={yHot + 3.5} textAnchor="middle" fontSize={fs} fontWeight={700} fill={strokeCol} className="num">
+                      {hx.id}
+                    </text>
+                  </g>
+
+                  {/* Cold node (drag independently left/right along cold stream!) */}
+                  <g
+                    className="cursor-ew-resize"
+                    onMouseDown={(e) => startExchangerDrag(e, hx, "cold", xHot, xCold)}
+                  >
+                    <title>Потяните влево/вправо, чтобы сдвинуть холодный узел ТО #{hx.id} по потоку</title>
+                    <circle cx={xCold} cy={yCold} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
+                    <text x={xCold} y={yCold + 3.5} textAnchor="middle" fontSize={fs} fontWeight={700} fill={strokeCol} className="num">
+                      {hx.id}
+                    </text>
+                  </g>
+
                   {/* Loop sign pill */}
                   {loopSign && (
-                    <text x={x + 15} y={yHot - 10} fontSize={fs} fontWeight={800} fill={strokeCol} className="num">
+                    <text x={xHot + 15} y={yHot - 10} fontSize={fs} fontWeight={800} fill={strokeCol} className="num">
                       {loopSign > 0 ? "+ΔQ" : "−ΔQ"}
                     </text>
                   )}
-                  {/* Inline endpoint temperatures */}
+                  {/* Inline endpoint temperatures anchored to each independent node */}
                   {format.showInlineTemps && (
                     <>
-                      <text x={x - 15} y={yHot - 10} textAnchor="end" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                      <text x={xHot - 15} y={yHot - 10} textAnchor="end" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
                         {hx.t_hot_in.toFixed(1)}
                       </text>
-                      <text x={x + 15} y={yHot + 17} textAnchor="start" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                      <text x={xHot + 15} y={yHot + 17} textAnchor="start" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
                         {hx.t_hot_out.toFixed(1)}
                       </text>
-                      <text x={x - 15} y={yCold - 10} textAnchor="end" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                      <text x={xCold - 15} y={yCold - 10} textAnchor="end" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
                         {hx.t_cold_out.toFixed(1)}
                       </text>
-                      <text x={x + 15} y={yCold + 17} textAnchor="start" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                      <text x={xCold + 15} y={yCold + 17} textAnchor="start" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
                         {hx.t_cold_in.toFixed(1)}
                       </text>
                     </>
@@ -1395,17 +1467,21 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
               );
             }
 
-            // Heater or Cooler node
-            const yNode = kind === "Heater" ? yCold : yHot;
-            const yUtil = kind === "Heater" ? yHot : yCold;
+            // Heater or Cooler node (process circle glides along its stream; utility end can stay aligned)
+            const isHeater = kind === "Heater";
+            const yNode = isHeater ? yCold : yHot;
+            const yUtil = isHeater ? yHot : yCold;
+            const xNode = isHeater ? xCold : xHot;
             if (yNode === undefined) return null;
-            const uColor = kind === "Heater" ? "var(--hot)" : "var(--cold)";
+            const uColor = isHeater ? "var(--hot)" : "var(--cold)";
 
             return (
               <g
                 key={`hx-${hx.id}`}
-                className={toolMode === "select" ? "cursor-ew-resize" : "cursor-pointer"}
-                onMouseDown={(e) => startExchangerDrag(e, hx, x)}
+                className="cursor-ew-resize"
+                onMouseDown={(e) =>
+                  startExchangerDrag(e, hx, isHeater ? "cold" : "hot", xNode, xNode)
+                }
                 onClick={(e) => {
                   e.stopPropagation();
                   if (justDraggedRef.current) return;
@@ -1424,30 +1500,31 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   e.preventDefault();
                   e.stopPropagation();
                   onSelect({ kind: "exchanger", id: hx.id });
-                  setCtxMenu({ kind: "exchanger", id: hx.id, label: `${kind === "Heater" ? "H" : "C"}${hx.id} (${hx.name})`, x: e.clientX, y: e.clientY });
+                  setCtxMenu({ kind: "exchanger", id: hx.id, label: `${isHeater ? "H" : "C"}${hx.id} (${hx.name})`, x: e.clientX, y: e.clientY });
                 }}
               >
+                <title>Потяните влево/вправо, чтобы переместить {isHeater ? "нагреватель" : "холодильник"} по потоку</title>
                 {showUtilities && yUtil !== undefined && (
-                  <line x1={x} y1={yNode} x2={x} y2={yUtil} stroke={uColor} strokeWidth={1.6} strokeDasharray="3 2" />
+                  <line x1={xNode} y1={yNode} x2={xNode} y2={yUtil} stroke={uColor} strokeWidth={1.6} strokeDasharray="3 2" />
                 )}
                 <circle
-                  cx={x}
+                  cx={xNode}
                   cy={yNode}
                   r={13}
-                  fill={kind === "Heater" ? "var(--hot-soft)" : "var(--cold-soft)"}
+                  fill={isHeater ? "var(--hot-soft)" : "var(--cold-soft)"}
                   stroke={loopSign ? strokeCol : hasErr || hasCross ? "var(--danger)" : uColor}
                   strokeWidth={isSel || loopSign ? 2.6 : 1.9}
                 />
-                <text x={x} y={yNode + 4} textAnchor="middle" fontSize={fs + 0.5} fontWeight={800} fill={uColor} className="num">
-                  {kind === "Heater" ? `H${hx.id}` : `C${hx.id}`}
+                <text x={xNode} y={yNode + 4} textAnchor="middle" fontSize={fs + 0.5} fontWeight={800} fill={uColor} className="num">
+                  {isHeater ? `H${hx.id}` : `C${hx.id}`}
                 </text>
                 {loopSign && (
-                  <text x={x + 15} y={yNode - 10} fontSize={fs} fontWeight={800} fill={strokeCol} className="num">
+                  <text x={xNode + 15} y={yNode - 10} fontSize={fs} fontWeight={800} fill={strokeCol} className="num">
                     {loopSign > 0 ? "+ΔQ" : "−ΔQ"}
                   </text>
                 )}
                 {format.showDutyBadges && (
-                  <text x={x} y={yNode + 24} textAnchor="middle" fontSize={Math.max(8, fs - 0.5)} fontWeight={600} fill={uColor} className="num">
+                  <text x={xNode} y={yNode + 24} textAnchor="middle" fontSize={Math.max(8, fs - 0.5)} fontWeight={600} fill={uColor} className="num">
                     {hx.duty.toFixed(0)} кВт
                   </text>
                 )}
@@ -1566,17 +1643,42 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 >
                   Поверочный тепловой расчёт (НПЗ)…
                 </button>
-                {doc.exchangers.find((e) => e.id === ctxMenu.id)?.diagram_x != null && (
-                  <button
-                    className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
-                    onClick={() => {
-                      onMoveExchangerX(ctxMenu.id, null);
-                      setCtxMenu(null);
-                    }}
-                  >
-                    Сбросить позицию по потоку (авто)
-                  </button>
-                )}
+                {(() => {
+                  const found = exchangerCoords.find((c) => c.hx.id === ctxMenu.id);
+                  if (!found) return null;
+                  const isTilted = Math.abs(found.xHot - found.xCold) > 1.5;
+                  const hasCustom =
+                    found.hx.diagram_x != null ||
+                    found.hx.diagram_x_hot != null ||
+                    found.hx.diagram_x_cold != null;
+                  return (
+                    <>
+                      {isTilted && (
+                        <button
+                          className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                          onClick={() => {
+                            const mid = Number((0.5 * (found.xHot + found.xCold)).toFixed(1));
+                            onMoveExchangerPos(ctxMenu.id, mid, mid);
+                            setCtxMenu(null);
+                          }}
+                        >
+                          Выровнять вертикально
+                        </button>
+                      )}
+                      {hasCustom && (
+                        <button
+                          className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                          onClick={() => {
+                            onMoveExchangerPos(ctxMenu.id, null, null);
+                            setCtxMenu(null);
+                          }}
+                        >
+                          Сбросить позицию по потоку (авто)
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
                 <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
                 <button
                   className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
