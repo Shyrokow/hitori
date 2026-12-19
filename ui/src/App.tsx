@@ -39,6 +39,7 @@ import {
   pickOpenProjectFile,
   pickSaveProjectFile,
   placeExchanger,
+  placeParametricExchanger,
   removeExchanger,
   saveJsonFile,
   setStreamSplit,
@@ -71,13 +72,16 @@ import {
   ReportModal,
   ThermalVerifyModal,
 } from "./components/modals/WorkstationModals";
+import { ExchangerSpecModal } from "./components/modals/ExchangerSpecModal";
 import {
   defaultPhysicalProps,
+  type ExchangerSide,
   type HeatExchanger,
   type HeatLoadLoop,
   type HeatLoadPath,
   type PhysicalProperties,
   type PlaceExchangerRequest,
+  type PlaceParametricExchangerRequest,
   type SampleFileInfo,
   type ShiftStep,
   type Stream,
@@ -112,6 +116,7 @@ type ActiveModal =
   | { kind: "none" }
   | { kind: "htc"; streamId: number }
   | { kind: "thermal"; exchangerId: number }
+  | { kind: "exchangerSpec"; exchangerId: number | null; hot?: ExchangerSide; cold?: ExchangerSide }
   | { kind: "cost"; targetStreamId: number | null }
   | { kind: "feasibility" }
   | { kind: "areas" }
@@ -436,6 +441,13 @@ export function App() {
     [applyAnalysisMutation]
   );
 
+  const handlePlaceParametricExchanger = useCallback(
+    async (req: PlaceParametricExchangerRequest) => {
+      await applyAnalysisMutation((doc) => placeParametricExchanger(doc, req));
+    },
+    [applyAnalysisMutation]
+  );
+
   const handleUpdateExchanger = useCallback(
     async (hx: HeatExchanger) => {
       try {
@@ -713,7 +725,12 @@ export function App() {
               setHighlightedLoop(null);
               setHighlightedPath(null);
             }}
-            onPlaceExchanger={handlePlaceExchanger}
+            onOpenNewExchangerSpec={(hot, cold) =>
+              setModal({ kind: "exchangerSpec", exchangerId: null, hot, cold })
+            }
+            onOpenEditExchangerSpec={(exchangerId) =>
+              setModal({ kind: "exchangerSpec", exchangerId })
+            }
             onSetSplit={handleSetSplit}
             onApplyShift={handleApplyShift}
           />
@@ -910,6 +927,11 @@ export function App() {
             "hen",
             "Теплообменники",
             <>
+              <MenuItem
+                label="Новый теплообменник (Спецификация HINT Dialog 138)…"
+                disabled={!analysis}
+                onClick={() => setModal({ kind: "exchangerSpec", exchangerId: null })}
+              />
               <MenuItem
                 label="Инструмент «Соединить ТО» на сетке"
                 checked={toolMode === "connect"}
@@ -1308,6 +1330,7 @@ export function App() {
               onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
               onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
               onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
+              onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
               onSetSplit={handleSetSplit}
             />
           </div>
@@ -1395,6 +1418,16 @@ export function App() {
           analysis={analysis}
           exchangerId={modal.exchangerId}
           onClose={() => setModal({ kind: "none" })}
+        />
+      )}
+      {analysis && modal.kind === "exchangerSpec" && (
+        <ExchangerSpecModal
+          analysis={analysis}
+          exchangerId={modal.exchangerId}
+          initialHot={modal.hot}
+          initialCold={modal.cold}
+          onClose={() => setModal({ kind: "none" })}
+          onSubmit={handlePlaceParametricExchanger}
         />
       )}
       {analysis && modal.kind === "cost" && (

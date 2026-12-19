@@ -11,8 +11,10 @@ import type {
   GeneratedReport,
   HeatExchanger,
   HtcEstimate,
+  ParametricPreviewResult,
   PhysicalProperties,
   PlaceExchangerRequest,
+  PlaceParametricExchangerRequest,
   ReportSections,
   RetrofitAnalysisResult,
   SampleFileInfo,
@@ -84,6 +86,20 @@ export async function placeExchanger(
   req: PlaceExchangerRequest
 ): Promise<WorkspaceAnalysis> {
   return invoke("place_exchanger_cmd", { document, req });
+}
+
+export async function placeParametricExchanger(
+  document: WorkspaceDocument,
+  req: PlaceParametricExchangerRequest
+): Promise<WorkspaceAnalysis> {
+  return invoke("place_parametric_exchanger_cmd", { document, req });
+}
+
+export async function previewParametricExchanger(
+  document: WorkspaceDocument,
+  req: PlaceParametricExchangerRequest
+): Promise<ParametricPreviewResult> {
+  return invoke("preview_parametric_exchanger_cmd", { document, req });
 }
 
 export async function updateExchanger(

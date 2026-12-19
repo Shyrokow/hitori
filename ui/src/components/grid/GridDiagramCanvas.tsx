@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
-  Check,
   Download,
   GitFork,
   Layers,
@@ -19,11 +18,8 @@ import {
   streamTs,
   streamTt,
   type ExchangerSide,
-  type ExchangerSpec,
   type HeatLoadLoop,
   type HeatLoadPath,
-  type PlaceExchangerRequest,
-  type PlacementMode,
   type ShiftStep,
   type Stream,
   type WorkspaceAnalysis,
@@ -48,16 +44,10 @@ interface GridDiagramCanvasProps {
   highlightedLoop: HeatLoadLoop | null;
   highlightedPath: HeatLoadPath | null;
   onClearHighlight: () => void;
-  onPlaceExchanger: (req: PlaceExchangerRequest) => Promise<void>;
+  onOpenNewExchangerSpec: (hot: ExchangerSide, cold: ExchangerSide) => void;
+  onOpenEditExchangerSpec: (exchangerId: number) => void;
   onSetSplit: (streamId: number, fractions: number[]) => Promise<void>;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
-}
-
-interface PendingMatch {
-  hot: ExchangerSide;
-  hotLabel: string;
-  cold: ExchangerSide;
-  coldLabel: string;
 }
 
 function sideKey(side: ExchangerSide): string {
@@ -78,7 +68,8 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   highlightedLoop,
   highlightedPath,
   onClearHighlight,
-  onPlaceExchanger,
+  onOpenNewExchangerSpec,
+  onOpenEditExchangerSpec,
   onSetSplit,
   onApplyShift,
 }) => {
@@ -92,13 +83,6 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     side: ExchangerSide;
     label: string;
   } | null>(null);
-  const [pendingMatch, setPendingMatch] = useState<PendingMatch | null>(null);
-  const [placeMode, setPlaceMode] = useState<PlacementMode>("AbovePinch");
-  const [specKind, setSpecKind] = useState<"TickOff" | "Duty" | "HotOut" | "ColdOut">("TickOff");
-  const [specVal, setSpecVal] = useState("100");
-  const [hxShells, setHxShells] = useState(1);
-  const [placeError, setPlaceError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   // Split popover
   const [splitTargetId, setSplitTargetId] = useState<number | null>(null);
@@ -324,52 +308,9 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     }
 
     const hot = role === "hot" ? side : connectFirst.side;
-    const hotLabel = role === "hot" ? label : connectFirst.label;
     const cold = role === "cold" ? side : connectFirst.side;
-    const coldLabel = role === "cold" ? label : connectFirst.label;
     setConnectFirst(null);
-    setPlaceError(null);
-    // Smart default placement mode
-    if ("Utility" in hot) setPlaceMode("AbovePinch");
-    else if ("Utility" in cold) setPlaceMode("BelowPinch");
-    else setPlaceMode("AbovePinch");
-    setSpecKind("TickOff");
-    setPendingMatch({ hot, hotLabel, cold, coldLabel });
-  };
-
-  const confirmPlaceExchanger = async () => {
-    if (!pendingMatch) return;
-    setBusy(true);
-    setPlaceError(null);
-    try {
-      const spec: ExchangerSpec =
-        specKind === "TickOff"
-          ? "TickOff"
-          : specKind === "Duty"
-          ? { Duty: Math.max(0.01, Number(specVal) || 100) }
-          : specKind === "HotOut"
-          ? { HotOutletTemp: Number(specVal) || 80 }
-          : { ColdOutletTemp: Number(specVal) || 120 };
-
-      const nextNum = doc.exchangers.reduce((m, x) => Math.max(m, x.id), 0) + 1;
-      const prefix =
-        "Utility" in pendingMatch.hot ? "H" : "Utility" in pendingMatch.cold ? "C" : "E";
-      await onPlaceExchanger({
-        name: `${prefix}${nextNum}`,
-        mode: placeMode,
-        hot: pendingMatch.hot,
-        cold: pendingMatch.cold,
-        t_hot_anchor: null,
-        t_cold_anchor: null,
-        spec,
-        shells: hxShells,
-      });
-      setPendingMatch(null);
-    } catch (err) {
-      setPlaceError(String(err));
-    } finally {
-      setBusy(false);
-    }
+    onOpenNewExchangerSpec(hot, cold);
   };
 
   const handleExportSvg = async () => {
@@ -862,6 +803,11 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                     e.stopPropagation();
                     onSelect({ kind: "exchanger", id: hx.id });
                   }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onSelect({ kind: "exchanger", id: hx.id });
+                    onOpenEditExchangerSpec(hx.id);
+                  }}
                 >
                   <line
                     x1={x}
@@ -932,6 +878,11 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   e.stopPropagation();
                   onSelect({ kind: "exchanger", id: hx.id });
                 }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onSelect({ kind: "exchanger", id: hx.id });
+                  onOpenEditExchangerSpec(hx.id);
+                }}
               >
                 {showUtilities && yUtil !== undefined && (
                   <line x1={x} y1={yNode} x2={x} y2={yUtil} stroke={uColor} strokeWidth={1.6} strokeDasharray="3 2" />
@@ -954,106 +905,6 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             );
           })}
         </svg>
-
-        {/* QuickPlace Popover (floating right inside canvas) */}
-        {pendingMatch && (
-          <div
-            className="fixed top-24 right-84 z-40 w-80 border rounded-sm shadow-lg p-3"
-            style={{ background: "var(--bg-paper)", borderColor: "var(--accent)" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-semibold text-[12px]">Новый теплообменник</span>
-              <button className="cad-btn" onClick={() => setPendingMatch(null)}>
-                <X size={12} />
-              </button>
-            </div>
-            <div className="text-[11px] mb-2 space-y-0.5">
-              <div>
-                Горячий: <b style={{ color: "var(--hot)" }}>{pendingMatch.hotLabel}</b>
-              </div>
-              <div>
-                Холодный: <b style={{ color: "var(--cold)" }}>{pendingMatch.coldLabel}</b>
-              </div>
-            </div>
-
-            <div className="space-y-2 text-[11px]">
-              <div>
-                <div className="mb-1" style={{ color: "var(--text-muted)" }}>Позиционирование:</div>
-                <div className="grid grid-cols-3 gap-1">
-                  {(
-                    [
-                      ["AbovePinch", "Выше пинча"],
-                      ["BelowPinch", "Ниже пинча"],
-                      ["FromInlets", "От входов"],
-                    ] as [PlacementMode, string][]
-                  ).map(([m, lbl]) => (
-                    <button
-                      key={m}
-                      className={`cad-btn justify-center ${placeMode === m ? "cad-btn-active" : ""}`}
-                      onClick={() => setPlaceMode(m)}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1" style={{ color: "var(--text-muted)" }}>Спецификация:</div>
-                <div className="grid grid-cols-2 gap-1 mb-1.5">
-                  <button className={`cad-btn justify-center ${specKind === "TickOff" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("TickOff")}>
-                    Tick-Off (исчерпать)
-                  </button>
-                  <button className={`cad-btn justify-center ${specKind === "Duty" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("Duty")}>
-                    Нагрузка Q (кВт)
-                  </button>
-                  <button className={`cad-btn justify-center ${specKind === "HotOut" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("HotOut")}>
-                    T_out гор. ({uT})
-                  </button>
-                  <button className={`cad-btn justify-center ${specKind === "ColdOut" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("ColdOut")}>
-                    T_out хол. ({uT})
-                  </button>
-                </div>
-                {specKind !== "TickOff" && (
-                  <input
-                    type="number"
-                    className="cad-input w-full num"
-                    value={specVal}
-                    onChange={(e) => setSpecVal(e.target.value)}
-                    placeholder="Значение"
-                  />
-                )}
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span style={{ color: "var(--text-muted)" }}>Корпуса 1–2 (0 = противоток):</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={12}
-                  className="cad-input w-16 num"
-                  value={hxShells}
-                  onChange={(e) => setHxShells(Math.max(0, Number(e.target.value) || 0))}
-                />
-              </div>
-
-              {placeError && (
-                <div className="p-1.5 rounded-xs text-[11px]" style={{ background: "var(--hot-soft)", color: "var(--danger)" }}>
-                  {placeError}
-                </div>
-              )}
-
-              <button
-                className="cad-btn cad-btn-primary w-full justify-center py-1.5"
-                disabled={busy}
-                onClick={confirmPlaceExchanger}
-              >
-                <Check size={13} /> {busy ? "Расчёт..." : "Установить теплообменник"}
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Stream Split Popover */}
         {splitTargetId !== null && (
