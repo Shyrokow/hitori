@@ -8,6 +8,8 @@
 //! - Per-exchanger `U`, `ΔT_LM`, `F_T` (multi-shell 1-2), Area, CAPEX & OPEX
 //! - Remaining Problem Analysis (energy & area penalty of partial networks)
 
+use std::collections::{HashMap, VecDeque};
+
 use serde::{Deserialize, Serialize};
 
 use crate::cost_catalog::{estimate_cost_correlation_by_spec, CostCorrelationSpec};
@@ -2630,6 +2632,920 @@ impl HeatExchangerNetwork {
     }
 }
 
+/// Outcome of rating a single heat exchanger at fixed `U·A` (HINT 2.2 `FUN_004265d0`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FixedUaSingleOutcome {
+    pub duty: f64,
+    pub t_hot_out: f64,
+    pub t_cold_out: f64,
+    pub lmtd: f64,
+    pub ft_factor: f64,
+    pub min_approach: f64,
+    pub iterations: usize,
+    pub converged: bool,
+}
+
+/// Per-exchanger rating result inside a fixed-`UA` network simulation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FixedUaExchangerResult {
+    pub id: usize,
+    pub name: String,
+    pub ua_kw_per_k: f64,
+    pub duty: f64,
+    pub t_hot_in: f64,
+    pub t_hot_out: f64,
+    pub t_cold_in: f64,
+    pub t_cold_out: f64,
+    pub lmtd: f64,
+    pub ft_factor: f64,
+    pub min_approach: f64,
+    pub iterations: usize,
+    pub converged: bool,
+}
+
+/// Complete fixed-`UA` off-design network simulation result (`FUN_004265d0` + outer convergence).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FixedUaSimulationResult {
+    pub exchangers: Vec<FixedUaExchangerResult>,
+    pub calc_sequence: Vec<usize>,
+    pub outer_iterations: usize,
+    pub converged: bool,
+    pub max_temp_residual: f64,
+    pub total_recuperated_duty: f64,
+    pub total_hot_utility: f64,
+    pub total_cold_utility: f64,
+    pub min_approach_k: f64,
+    pub has_crossover: bool,
+    pub evaluation: NetworkEvaluation,
+}
+
+/// Solves a single heat exchanger in **rating / simulation mode** at fixed `U·A` (`kW/K`),
+/// matching HINT 2.2 `FUN_004265d0` (bisection up to 2,000 iterations) while extending it
+/// to piecewise non-linear streams, split branch fractions, phase-change sides, and 1–2 multi-shell `F_T`.
+///
+/// - Pass `hot_stream = None` when the hot side is a Hot Utility with fixed `(t_hot_in, t_hot_out_fixed)`.
+/// - Pass `cold_stream = None` when the cold side is a Cold Utility with fixed `(t_cold_in, t_cold_out_fixed)`.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_exchanger_fixed_ua(
+    hot_stream: Option<&Stream>,
+    cold_stream: Option<&Stream>,
+    t_hot_in: f64,
+    t_hot_out_fixed: f64,
+    t_cold_in: f64,
+    t_cold_out_fixed: f64,
+    frac_h: f64,
+    frac_c: f64,
+    ua_target: f64,
+    shells: u32,
+) -> Result<FixedUaSingleOutcome, String> {
+    if !ua_target.is_finite() || ua_target < 0.0 {
+        return Err(format!("Некорректное значение UA = {ua_target}"));
+    }
+    let fh = frac_h.max(EPS);
+    let fc = frac_c.max(EPS);
+
+    let hot_fixed_t = match hot_stream {
+        None => true,
+        Some(s) => s.is_phase_change,
+    };
+    let cold_fixed_t = match cold_stream {
+        None => true,
+        Some(s) => s.is_phase_change,
+    };
+
+    let th_out_zero = match hot_stream {
+        None => t_hot_out_fixed,
+        Some(_) => t_hot_in,
+    };
+    let tc_out_zero = match cold_stream {
+        None => t_cold_out_fixed,
+        Some(_) => t_cold_in,
+    };
+
+    if ua_target <= EPS {
+        let dt1 = th_out_zero - t_cold_in;
+        let dt2 = t_hot_in - tc_out_zero;
+        return Ok(FixedUaSingleOutcome {
+            duty: 0.0,
+            t_hot_out: th_out_zero,
+            t_cold_out: tc_out_zero,
+            lmtd: if dt1 > EPS && dt2 > EPS {
+                lmtd(dt1, dt2).unwrap_or(0.0)
+            } else {
+                0.0
+            },
+            ft_factor: 1.0,
+            min_approach: dt1.min(dt2),
+            iterations: 0,
+            converged: true,
+        });
+    }
+
+    // Both sides have fixed temperatures (e.g. isothermal condensation against isothermal boiling,
+    // or utility against isothermal process stream): analytical Q = UA * F_T * LMTD.
+    if hot_fixed_t && cold_fixed_t {
+        let dt1 = th_out_zero - t_cold_in;
+        let dt2 = t_hot_in - tc_out_zero;
+        if dt1 <= EPS || dt2 <= EPS {
+            return Ok(FixedUaSingleOutcome {
+                duty: 0.0,
+                t_hot_out: th_out_zero,
+                t_cold_out: tc_out_zero,
+                lmtd: 0.0,
+                ft_factor: 1.0,
+                min_approach: dt1.min(dt2),
+                iterations: 0,
+                converged: false,
+            });
+        }
+        let dtm = lmtd(dt1, dt2).unwrap_or(0.0);
+        let ft = if shells > 0 {
+            shell_and_tube_ft(t_hot_in, th_out_zero, t_cold_in, tc_out_zero, shells)
+                .unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        return Ok(FixedUaSingleOutcome {
+            duty: ua_target * dtm * ft,
+            t_hot_out: th_out_zero,
+            t_cold_out: tc_out_zero,
+            lmtd: dtm,
+            ft_factor: ft,
+            min_approach: dt1.min(dt2),
+            iterations: 1,
+            converged: true,
+        });
+    }
+
+    // Check thermodynamic feasibility at Q -> 0+
+    let dt1_zero = th_out_zero - t_cold_in;
+    let dt2_zero = t_hot_in - tc_out_zero;
+    if dt1_zero <= 1e-5 || dt2_zero <= 1e-5 {
+        return Ok(FixedUaSingleOutcome {
+            duty: 0.0,
+            t_hot_out: th_out_zero,
+            t_cold_out: tc_out_zero,
+            lmtd: 0.0,
+            ft_factor: 1.0,
+            min_approach: dt1_zero.min(dt2_zero),
+            iterations: 0,
+            converged: true,
+        });
+    }
+
+    // Tight upper bound Q_hi where at least one terminal approach reaches 0 K.
+    let h_hot_in = hot_stream
+        .filter(|s| !s.is_phase_change)
+        .map(|s| s.enthalpy_at_temp_extrapolated(t_hot_in));
+    let h_cold_in = cold_stream
+        .filter(|s| !s.is_phase_change)
+        .map(|s| s.enthalpy_at_temp_extrapolated(t_cold_in));
+
+    let mut q_hi = f64::INFINITY;
+    if let (Some(sh), Some(hh_in)) = (hot_stream.filter(|s| !s.is_phase_change), h_hot_in) {
+        let hh_lim = sh.enthalpy_at_temp_extrapolated(t_cold_in);
+        let q_max_h = fh * (hh_in - hh_lim).abs();
+        if q_max_h > EPS {
+            q_hi = q_hi.min(q_max_h);
+        }
+    }
+    if let (Some(sc), Some(hc_in)) = (cold_stream.filter(|s| !s.is_phase_change), h_cold_in) {
+        let hc_lim = sc.enthalpy_at_temp_extrapolated(t_hot_in);
+        let q_max_c = fc * (hc_lim - hc_in).abs();
+        if q_max_c > EPS {
+            q_hi = q_hi.min(q_max_c);
+        }
+    }
+    if !q_hi.is_finite() || q_hi <= EPS {
+        return Ok(FixedUaSingleOutcome {
+            duty: 0.0,
+            t_hot_out: th_out_zero,
+            t_cold_out: tc_out_zero,
+            lmtd: lmtd(dt1_zero, dt2_zero).unwrap_or(0.0),
+            ft_factor: 1.0,
+            min_approach: dt1_zero.min(dt2_zero),
+            iterations: 0,
+            converged: true,
+        });
+    }
+
+    let eval_q = |q: f64| -> (f64, f64, f64, f64, f64) {
+        let th_out = match (hot_stream, h_hot_in) {
+            (Some(sh), Some(hh_in)) => sh.temp_at_enthalpy_extrapolated(hh_in - q / fh),
+            _ => th_out_zero,
+        };
+        let tc_out = match (cold_stream, h_cold_in) {
+            (Some(sc), Some(hc_in)) => sc.temp_at_enthalpy_extrapolated(hc_in + q / fc),
+            _ => tc_out_zero,
+        };
+        let dt1 = th_out - t_cold_in;
+        let dt2 = t_hot_in - tc_out;
+        if dt1 <= 1e-8 || dt2 <= 1e-8 {
+            return (th_out, tc_out, 0.0, 0.0, f64::INFINITY);
+        }
+        let dtm = match lmtd(dt1, dt2) {
+            Some(v) if v > 1e-9 => v,
+            _ => return (th_out, tc_out, 0.0, 0.0, f64::INFINITY),
+        };
+        let ft = if shells > 0 {
+            match shell_and_tube_ft(t_hot_in, th_out, t_cold_in, tc_out, shells) {
+                Some(v) if v > 1e-5 => v,
+                _ => return (th_out, tc_out, dtm, 0.0, f64::INFINITY),
+            }
+        } else {
+            1.0
+        };
+        let ua_calc = q / (dtm * ft);
+        (th_out, tc_out, dtm, ft, ua_calc)
+    };
+
+    // Monotone bisection on Q ∈ [0, q_hi], capped at 2000 iterations (FUN_004265d0).
+    let mut lo = 0.0_f64;
+    let mut hi = q_hi;
+    let mut best_q = 0.0;
+    let mut best_state: (f64, f64, f64, f64, f64) = (
+        th_out_zero,
+        tc_out_zero,
+        lmtd(dt1_zero, dt2_zero).unwrap_or(0.0),
+        1.0,
+        0.0,
+    );
+    let mut iterations = 0usize;
+    let mut converged = false;
+
+    for iter in 1..=2000 {
+        iterations = iter;
+        let mid = 0.5 * (lo + hi);
+        let state = eval_q(mid);
+        best_q = mid;
+        best_state = state;
+        let ua_calc = state.4;
+
+        if ua_calc.is_finite() {
+            let rel_err = (ua_calc - ua_target).abs() / ua_target.max(1e-9);
+            if rel_err < 1e-7 && (hi - lo) <= 1e-6 * q_hi.max(1.0) {
+                converged = true;
+                break;
+            }
+        }
+        if (hi - lo) <= 1e-11 * q_hi.max(1.0) {
+            converged = ua_calc.is_finite();
+            break;
+        }
+        if ua_calc < ua_target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+
+    let (th_out, tc_out, dtm, ft, _) = best_state;
+    let min_approach = (th_out - t_cold_in).min(t_hot_in - tc_out);
+    Ok(FixedUaSingleOutcome {
+        duty: best_q,
+        t_hot_out: th_out,
+        t_cold_out: tc_out,
+        lmtd: dtm,
+        ft_factor: ft.max(0.0),
+        min_approach,
+        iterations,
+        converged,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SimInletSource {
+    StreamSupply(usize),
+    PrevExchangerHotOut(usize),
+    PrevExchangerColdOut(usize),
+    SplitUpstreamHot(usize),
+    SplitUpstreamCold(usize),
+    SplitMix(usize),
+    UtilitySupply(usize),
+}
+
+struct SimTopology {
+    hot_src: HashMap<usize, SimInletSource>,
+    cold_src: HashMap<usize, SimInletSource>,
+    split_up: HashMap<usize, Vec<usize>>,
+    split_br: HashMap<usize, Vec<Option<usize>>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SimHxState {
+    th_in: f64,
+    th_out: f64,
+    tc_in: f64,
+    tc_out: f64,
+    duty: f64,
+    lmtd: f64,
+    ft: f64,
+    iters: usize,
+    conv: bool,
+}
+
+impl HeatExchangerNetwork {
+    /// Extracts the design `U·A = Q / (F_T · ΔT_LM)` (`kW/K`) for every solved exchanger in the network.
+    pub fn design_ua_map(&self) -> HashMap<usize, f64> {
+        let mut map = HashMap::with_capacity(self.exchangers.len());
+        for hx in &self.exchangers {
+            let dt1 = hx.t_hot_out - hx.t_cold_in;
+            let dt2 = hx.t_hot_in - hx.t_cold_out;
+            if hx.is_solved && hx.duty > EPS && dt1 > EPS && dt2 > EPS {
+                let dtm = lmtd(dt1, dt2).unwrap_or(EPS).max(EPS);
+                let ft = if hx.shells > 0 {
+                    shell_and_tube_ft(hx.t_hot_in, hx.t_hot_out, hx.t_cold_in, hx.t_cold_out, hx.shells)
+                        .unwrap_or(1.0)
+                        .max(1e-4)
+                } else {
+                    1.0
+                };
+                map.insert(hx.id, hx.duty / (dtm * ft));
+            } else {
+                map.insert(hx.id, 0.0);
+            }
+        }
+        map
+    }
+
+    /// Builds upstream-to-downstream inlet provenance for every exchanger based on the current
+    /// network layout (stream supply → upstream main → split branches → enthalpy mix → downstream main).
+    fn build_simulation_topology(&self) -> SimTopology {
+        let mut hot_src: HashMap<usize, SimInletSource> = HashMap::new();
+        let mut cold_src: HashMap<usize, SimInletSource> = HashMap::new();
+        let mut split_upstream_last: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut split_branch_last: HashMap<usize, Vec<Option<usize>>> = HashMap::new();
+
+        // Utilities always enter at their supply temperature
+        for hx in &self.exchangers {
+            if let ExchangerSide::Utility { utility_id } = hx.hot {
+                hot_src.insert(hx.id, SimInletSource::UtilitySupply(utility_id));
+            }
+            if let ExchangerSide::Utility { utility_id } = hx.cold {
+                cold_src.insert(hx.id, SimInletSource::UtilitySupply(utility_id));
+            }
+        }
+
+        for s in &self.streams {
+            let is_hot = s.kind() == StreamKind::Hot;
+            let sp = self.find_split(s.id);
+
+            let mut main_hxs: Vec<&HeatExchanger> = self
+                .exchangers
+                .iter()
+                .filter(|hx| {
+                    if is_hot {
+                        hx.hot == ExchangerSide::ProcessStream { stream_id: s.id, branch: None }
+                    } else {
+                        hx.cold == ExchangerSide::ProcessStream { stream_id: s.id, branch: None }
+                    }
+                })
+                .collect();
+
+            // Sort along flow direction: Hot descending by t_hot_in; Cold ascending by t_cold_in
+            let sort_flow = |list: &mut Vec<&HeatExchanger>| {
+                list.sort_by(|a, b| {
+                    let cmp = if is_hot {
+                        b.t_hot_in
+                            .partial_cmp(&a.t_hot_in)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    } else {
+                        a.t_cold_in
+                            .partial_cmp(&b.t_cold_in)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    };
+                    cmp.then_with(|| a.id.cmp(&b.id))
+                });
+            };
+            sort_flow(&mut main_hxs);
+
+            let src_map = if is_hot { &mut hot_src } else { &mut cold_src };
+            let make_prev = |id: usize| {
+                if is_hot {
+                    SimInletSource::PrevExchangerHotOut(id)
+                } else {
+                    SimInletSource::PrevExchangerColdOut(id)
+                }
+            };
+
+            if let Some(split) = sp {
+                let t_split_boundary = split.t_from.unwrap_or_else(|| s.t_supply());
+                let mut upstream_main = Vec::new();
+                let mut downstream_main = Vec::new();
+                for hx in main_hxs {
+                    let t_in = if is_hot { hx.t_hot_in } else { hx.t_cold_in };
+                    let is_up = if split.is_ranged() {
+                        if is_hot {
+                            t_in > t_split_boundary + 1e-3
+                        } else {
+                            t_in < t_split_boundary - 1e-3
+                        }
+                    } else if is_hot {
+                        t_in >= s.t_supply() - 1e-3
+                    } else {
+                        t_in <= s.t_supply() + 1e-3
+                    };
+                    if is_up {
+                        upstream_main.push(hx);
+                    } else {
+                        downstream_main.push(hx);
+                    }
+                }
+
+                // Chain upstream main exchangers
+                for (idx, hx) in upstream_main.iter().enumerate() {
+                    if idx == 0 {
+                        src_map.insert(hx.id, SimInletSource::StreamSupply(s.id));
+                    } else {
+                        src_map.insert(hx.id, make_prev(upstream_main[idx - 1].id));
+                    }
+                }
+                if let Some(last_up) = upstream_main.last() {
+                    split_upstream_last.insert(s.id, vec![last_up.id]);
+                }
+
+                // Chain each parallel branch
+                let mut branch_last = vec![None; split.fractions.len()];
+                for (b, slot) in branch_last.iter_mut().enumerate() {
+                    let mut br_hxs: Vec<&HeatExchanger> = self
+                        .exchangers
+                        .iter()
+                        .filter(|hx| {
+                            if is_hot {
+                                hx.hot
+                                    == ExchangerSide::ProcessStream {
+                                        stream_id: s.id,
+                                        branch: Some(b),
+                                    }
+                            } else {
+                                hx.cold
+                                    == ExchangerSide::ProcessStream {
+                                        stream_id: s.id,
+                                        branch: Some(b),
+                                    }
+                            }
+                        })
+                        .collect();
+                    sort_flow(&mut br_hxs);
+                    for (idx, hx) in br_hxs.iter().enumerate() {
+                        if idx == 0 {
+                            let split_in = if upstream_main.is_empty() {
+                                SimInletSource::StreamSupply(s.id)
+                            } else if is_hot {
+                                SimInletSource::SplitUpstreamHot(s.id)
+                            } else {
+                                SimInletSource::SplitUpstreamCold(s.id)
+                            };
+                            src_map.insert(hx.id, split_in);
+                        } else {
+                            src_map.insert(hx.id, make_prev(br_hxs[idx - 1].id));
+                        }
+                    }
+                    *slot = br_hxs.last().map(|h| h.id);
+                }
+                split_branch_last.insert(s.id, branch_last);
+
+                // Chain downstream main exchangers starting from enthalpy mixing node
+                for (idx, hx) in downstream_main.iter().enumerate() {
+                    if idx == 0 {
+                        src_map.insert(hx.id, SimInletSource::SplitMix(s.id));
+                    } else {
+                        src_map.insert(hx.id, make_prev(downstream_main[idx - 1].id));
+                    }
+                }
+            } else {
+                for (idx, hx) in main_hxs.iter().enumerate() {
+                    if idx == 0 {
+                        src_map.insert(hx.id, SimInletSource::StreamSupply(s.id));
+                    } else {
+                        src_map.insert(hx.id, make_prev(main_hxs[idx - 1].id));
+                    }
+                }
+            }
+        }
+
+        SimTopology {
+            hot_src,
+            cold_src,
+            split_up: split_upstream_last,
+            split_br: split_branch_last,
+        }
+    }
+
+    /// Computes a natural upstream-to-downstream exchanger calculation order (`Calculation Sequence`),
+    /// mirroring HINT 2.2's network traversal order for fixed-`UA` simulation.
+    pub fn default_calc_sequence(&self) -> Vec<usize> {
+        let SimTopology {
+            hot_src,
+            cold_src,
+            split_up,
+            split_br,
+        } = self.build_simulation_topology();
+        let ids: Vec<usize> = self.exchangers.iter().map(|e| e.id).collect();
+        let mut indeg: HashMap<usize, usize> = ids.iter().map(|&id| (id, 0)).collect();
+        let mut adj: HashMap<usize, Vec<usize>> = ids.iter().map(|&id| (id, Vec::new())).collect();
+
+        let add_edge = |u: usize,
+                        v: usize,
+                        indeg: &mut HashMap<usize, usize>,
+                        adj: &mut HashMap<usize, Vec<usize>>| {
+            if u == v {
+                return;
+            }
+            if let Some(list) = adj.get_mut(&u)
+                && !list.contains(&v)
+            {
+                list.push(v);
+                *indeg.entry(v).or_insert(0) += 1;
+            }
+        };
+
+        for &id in &ids {
+            for src in [hot_src.get(&id), cold_src.get(&id)].into_iter().flatten() {
+                match *src {
+                    SimInletSource::PrevExchangerHotOut(p)
+                    | SimInletSource::PrevExchangerColdOut(p) => {
+                        add_edge(p, id, &mut indeg, &mut adj);
+                    }
+                    SimInletSource::SplitUpstreamHot(sid)
+                    | SimInletSource::SplitUpstreamCold(sid) => {
+                        if let Some(ups) = split_up.get(&sid) {
+                            for &p in ups {
+                                add_edge(p, id, &mut indeg, &mut adj);
+                            }
+                        }
+                    }
+                    SimInletSource::SplitMix(sid) => {
+                        if let Some(brs) = split_br.get(&sid) {
+                            for p in brs.iter().flatten() {
+                                add_edge(*p, id, &mut indeg, &mut adj);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut ready: Vec<usize> = ids
+            .iter()
+            .copied()
+            .filter(|id| indeg.get(id).copied().unwrap_or(0) == 0)
+            .collect();
+        ready.sort_unstable();
+        let mut queue: VecDeque<usize> = ready.into();
+        let mut seq = Vec::with_capacity(ids.len());
+
+        while let Some(u) = queue.pop_front() {
+            seq.push(u);
+            if let Some(neighbors) = adj.get(&u) {
+                let mut newly_ready = Vec::new();
+                for &v in neighbors {
+                    if let Some(d) = indeg.get_mut(&v)
+                        && *d > 0
+                    {
+                        *d -= 1;
+                        if *d == 0 {
+                            newly_ready.push(v);
+                        }
+                    }
+                }
+                newly_ready.sort_unstable();
+                for v in newly_ready {
+                    queue.push_back(v);
+                }
+            }
+        }
+
+        // Append any exchangers inside thermal recycle cycles in deterministic ID order
+        let mut remaining: Vec<usize> = ids
+            .into_iter()
+            .filter(|id| !seq.contains(id))
+            .collect();
+        remaining.sort_unstable();
+        seq.extend(remaining);
+        seq
+    }
+
+    /// Simulates the heat exchanger network in **off-design / rating mode** with fixed exchanger `U·A`
+    /// (`FUN_004265d0` per unit + outer fixed-point convergence up to 200 passes).
+    ///
+    /// - `ua_overrides`: optional map `exchanger_id -> UA (kW/K)`. Any exchanger not present uses its
+    ///   design `UA = Q / (F_T · ΔT_LM)` computed from the baseline network.
+    /// - `calc_sequence`: optional user-defined exchanger traversal order (`id`s). If `None` or empty,
+    ///   uses `default_calc_sequence()`.
+    pub fn simulate_fixed_ua(
+        &self,
+        cost_model: &CostModel,
+        annualization_mode: AnnualizationMode,
+        extra_pinches_shifted: &[f64],
+        ua_overrides: &HashMap<usize, f64>,
+        calc_sequence: Option<&[usize]>,
+    ) -> Result<(HeatExchangerNetwork, FixedUaSimulationResult), String> {
+        let design_ua = self.design_ua_map();
+        let default_seq = self.default_calc_sequence();
+
+        let sequence: Vec<usize> = match calc_sequence {
+            Some(custom) if !custom.is_empty() => {
+                let mut seq: Vec<usize> = custom
+                    .iter()
+                    .copied()
+                    .filter(|id| self.exchangers.iter().any(|e| e.id == *id))
+                    .collect();
+                for id in &default_seq {
+                    if !seq.contains(id) {
+                        seq.push(*id);
+                    }
+                }
+                seq
+            }
+            _ => default_seq,
+        };
+
+        let SimTopology {
+            hot_src,
+            cold_src,
+            split_up,
+            split_br,
+        } = self.build_simulation_topology();
+        let mut sim_hen = self.clone();
+
+        let mut state: HashMap<usize, SimHxState> = sim_hen
+            .exchangers
+            .iter()
+            .map(|hx| {
+                (
+                    hx.id,
+                    SimHxState {
+                        th_in: hx.t_hot_in,
+                        th_out: hx.t_hot_out,
+                        tc_in: hx.t_cold_in,
+                        tc_out: hx.t_cold_out,
+                        duty: hx.duty,
+                        lmtd: 0.0,
+                        ft: 1.0,
+                        iters: 0,
+                        conv: true,
+                    },
+                )
+            })
+            .collect();
+
+        let resolve_inlet = |src: SimInletSource, st: &HashMap<usize, SimHxState>| -> f64 {
+            match src {
+                SimInletSource::StreamSupply(sid) => {
+                    sim_hen.find_stream(sid).map(|s| s.t_supply()).unwrap_or(0.0)
+                }
+                SimInletSource::UtilitySupply(uid) => {
+                    sim_hen.find_utility(uid).map(|u| u.t_supply).unwrap_or(0.0)
+                }
+                SimInletSource::PrevExchangerHotOut(pid) => st.get(&pid).map(|v| v.th_out).unwrap_or(0.0),
+                SimInletSource::PrevExchangerColdOut(pid) => st.get(&pid).map(|v| v.tc_out).unwrap_or(0.0),
+                SimInletSource::SplitUpstreamHot(sid) => split_up
+                    .get(&sid)
+                    .and_then(|v| v.last())
+                    .and_then(|pid| st.get(pid).map(|x| x.th_out))
+                    .unwrap_or_else(|| sim_hen.find_stream(sid).map(|s| s.t_supply()).unwrap_or(0.0)),
+                SimInletSource::SplitUpstreamCold(sid) => split_up
+                    .get(&sid)
+                    .and_then(|v| v.last())
+                    .and_then(|pid| st.get(pid).map(|x| x.tc_out))
+                    .unwrap_or_else(|| sim_hen.find_stream(sid).map(|s| s.t_supply()).unwrap_or(0.0)),
+                SimInletSource::SplitMix(sid) => {
+                    let Some(s) = sim_hen.find_stream(sid) else {
+                        return 0.0;
+                    };
+                    let Some(sp) = sim_hen.find_split(sid) else {
+                        return s.t_supply();
+                    };
+                    let is_hot = s.kind() == StreamKind::Hot;
+                    let t_split_in = split_up
+                        .get(&sid)
+                        .and_then(|v| v.last())
+                        .and_then(|pid| st.get(pid).map(|x| if is_hot { x.th_out } else { x.tc_out }))
+                        .unwrap_or_else(|| s.t_supply());
+                    let br_last = split_br.get(&sid);
+                    let mut h_mix = 0.0;
+                    for (b, &frac) in sp.fractions.iter().enumerate() {
+                        let tb_out = br_last
+                            .and_then(|list| list.get(b).copied().flatten())
+                            .and_then(|pid| st.get(&pid).map(|x| if is_hot { x.th_out } else { x.tc_out }))
+                            .unwrap_or(t_split_in);
+                        h_mix += frac * s.enthalpy_at_temp_extrapolated(tb_out);
+                    }
+                    s.temp_at_enthalpy_extrapolated(h_mix)
+                }
+            }
+        };
+
+        let mut outer_iterations = 0usize;
+        let mut converged = true;
+        let mut max_temp_residual = 0.0_f64;
+
+        for pass in 1..=200 {
+            outer_iterations = pass;
+            max_temp_residual = 0.0;
+            let damping = if pass > 40 { 0.5 } else { 1.0 };
+
+            for &hx_id in &sequence {
+                let Some(hx) = self.exchangers.iter().find(|e| e.id == hx_id) else {
+                    continue;
+                };
+                let ua_target = ua_overrides
+                    .get(&hx_id)
+                    .copied()
+                    .unwrap_or_else(|| design_ua.get(&hx_id).copied().unwrap_or(0.0));
+
+                let th_in = hot_src
+                    .get(&hx_id)
+                    .map(|&src| resolve_inlet(src, &state))
+                    .unwrap_or(hx.t_hot_in);
+                let tc_in = cold_src
+                    .get(&hx_id)
+                    .map(|&src| resolve_inlet(src, &state))
+                    .unwrap_or(hx.t_cold_in);
+
+                let (hot_stream, frac_h, th_out_fixed) = match hx.hot {
+                    ExchangerSide::ProcessStream { stream_id, branch } => (
+                        self.find_stream(stream_id),
+                        self.branch_fraction(stream_id, branch).unwrap_or(1.0),
+                        th_in,
+                    ),
+                    ExchangerSide::Utility { utility_id } => (
+                        None,
+                        1.0,
+                        self.find_utility(utility_id)
+                            .map(|u| u.t_target)
+                            .unwrap_or(hx.t_hot_out),
+                    ),
+                };
+                let (cold_stream, frac_c, tc_out_fixed) = match hx.cold {
+                    ExchangerSide::ProcessStream { stream_id, branch } => (
+                        self.find_stream(stream_id),
+                        self.branch_fraction(stream_id, branch).unwrap_or(1.0),
+                        tc_in,
+                    ),
+                    ExchangerSide::Utility { utility_id } => (
+                        None,
+                        1.0,
+                        self.find_utility(utility_id)
+                            .map(|u| u.t_target)
+                            .unwrap_or(hx.t_cold_out),
+                    ),
+                };
+
+                let out = simulate_exchanger_fixed_ua(
+                    hot_stream,
+                    cold_stream,
+                    th_in,
+                    th_out_fixed,
+                    tc_in,
+                    tc_out_fixed,
+                    frac_h,
+                    frac_c,
+                    ua_target,
+                    hx.shells,
+                )?;
+
+                let prev = state.get(&hx_id).copied().unwrap_or(SimHxState {
+                    th_in,
+                    th_out: out.t_hot_out,
+                    tc_in,
+                    tc_out: out.t_cold_out,
+                    duty: out.duty,
+                    lmtd: out.lmtd,
+                    ft: out.ft_factor,
+                    iters: out.iterations,
+                    conv: out.converged,
+                });
+
+                let new_th_out = prev.th_out + damping * (out.t_hot_out - prev.th_out);
+                let new_tc_out = prev.tc_out + damping * (out.t_cold_out - prev.tc_out);
+                let res = (th_in - prev.th_in)
+                    .abs()
+                    .max((new_th_out - prev.th_out).abs())
+                    .max((tc_in - prev.tc_in).abs())
+                    .max((new_tc_out - prev.tc_out).abs());
+                if res > max_temp_residual {
+                    max_temp_residual = res;
+                }
+
+                state.insert(
+                    hx_id,
+                    SimHxState {
+                        th_in,
+                        th_out: new_th_out,
+                        tc_in,
+                        tc_out: new_tc_out,
+                        duty: out.duty,
+                        lmtd: out.lmtd,
+                        ft: out.ft_factor,
+                        iters: out.iterations,
+                        conv: out.converged,
+                    },
+                );
+            }
+
+            if max_temp_residual < 1e-4 {
+                converged = true;
+                break;
+            }
+            converged = false;
+        }
+
+        // Write simulated temperatures & duties back onto `sim_hen`
+        let mut ex_results = Vec::with_capacity(sim_hen.exchangers.len());
+        let mut min_approach_k = f64::INFINITY;
+        let mut has_crossover = false;
+
+        for hx in &mut sim_hen.exchangers {
+            if let Some(&st) = state.get(&hx.id) {
+                hx.t_hot_in = st.th_in;
+                hx.t_hot_out = st.th_out;
+                hx.t_cold_in = st.tc_in;
+                hx.t_cold_out = st.tc_out;
+                hx.duty = st.duty;
+                hx.spec = None;
+                hx.is_solved = st.conv;
+
+                let ua_val = ua_overrides
+                    .get(&hx.id)
+                    .copied()
+                    .unwrap_or_else(|| design_ua.get(&hx.id).copied().unwrap_or(0.0));
+                let approach = (st.th_out - st.tc_in).min(st.th_in - st.tc_out);
+                if approach < min_approach_k {
+                    min_approach_k = approach;
+                }
+                if approach <= EPS {
+                    has_crossover = true;
+                }
+                ex_results.push(FixedUaExchangerResult {
+                    id: hx.id,
+                    name: hx.name.clone(),
+                    ua_kw_per_k: ua_val,
+                    duty: st.duty,
+                    t_hot_in: st.th_in,
+                    t_hot_out: st.th_out,
+                    t_cold_in: st.tc_in,
+                    t_cold_out: st.tc_out,
+                    lmtd: st.lmtd,
+                    ft_factor: st.ft,
+                    min_approach: approach,
+                    iterations: st.iters,
+                    converged: st.conv,
+                });
+            }
+        }
+
+        // Update simulated split mixing temperatures on `sim_hen`
+        for sp in &mut sim_hen.splits {
+            let sid = sp.stream_id;
+            let Some(s) = self.find_stream(sid) else {
+                continue;
+            };
+            let is_hot = s.kind() == StreamKind::Hot;
+            let t_split_in = split_up
+                .get(&sid)
+                .and_then(|v| v.last())
+                .and_then(|pid| state.get(pid).map(|x| if is_hot { x.th_out } else { x.tc_out }))
+                .unwrap_or_else(|| s.t_supply());
+            if sp.is_ranged() {
+                sp.t_from = Some(t_split_in);
+                let br_last = split_br.get(&sid);
+                let mut t_tos = Vec::with_capacity(sp.fractions.len());
+                for b in 0..sp.fractions.len() {
+                    let tb = br_last
+                        .and_then(|list| list.get(b).copied().flatten())
+                        .and_then(|pid| state.get(&pid).map(|x| if is_hot { x.th_out } else { x.tc_out }))
+                        .unwrap_or(t_split_in);
+                    t_tos.push(tb);
+                }
+                sp.t_to_branches = t_tos;
+                sp.t_mix = Some(sp.compute_t_mix(s));
+            }
+        }
+
+        let evaluation = sim_hen.evaluate_with_pinches(cost_model, annualization_mode, extra_pinches_shifted);
+        if !min_approach_k.is_finite() {
+            min_approach_k = 0.0;
+        }
+        let result = FixedUaSimulationResult {
+            exchangers: ex_results,
+            calc_sequence: sequence,
+            outer_iterations,
+            converged,
+            max_temp_residual,
+            total_recuperated_duty: evaluation.total_recuperated_duty,
+            total_hot_utility: evaluation.total_hot_utility,
+            total_cold_utility: evaluation.total_cold_utility,
+            min_approach_k,
+            has_crossover,
+            evaluation,
+        };
+        Ok((sim_hen, result))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3142,5 +4058,147 @@ mod tests {
         assert!(sp_iso.is_isothermal);
         assert!((sp_iso.branch_duty(&iso, 0) - 150.0).abs() < 1e-6);
         assert!((sp_iso.branch_duty(&iso, 1) - 350.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fixed_ua_simulation_reproduces_design_mer_network_and_off_design_perturbation() {
+        // 1. Single exchanger analytical check (countercurrent & 2-shell 1-2 & isothermal steam heater)
+        let h1 = Stream::linear(1, "H1", 180.0, 80.0, -200.0); // CP=2
+        let c1 = Stream::linear(3, "C1", 60.0, 180.0, 360.0); // CP=3
+        // Design: H1 180->150 (60 kW), C1 140->160 (60 kW) => dT1=10, dT2=20 => LMTD = 10/ln(2) = 14.42695
+        let dtm_design = lmtd(10.0, 20.0).unwrap();
+        let ua_design = 60.0 / dtm_design;
+        let out = simulate_exchanger_fixed_ua(
+            Some(&h1),
+            Some(&c1),
+            180.0,
+            180.0,
+            140.0,
+            140.0,
+            1.0,
+            1.0,
+            ua_design,
+            0,
+        )
+        .unwrap();
+        assert!(out.converged);
+        assert!((out.duty - 60.0).abs() < 1e-4, "duty={}", out.duty);
+        assert!((out.t_hot_out - 150.0).abs() < 1e-4, "th_out={}", out.t_hot_out);
+        assert!((out.t_cold_out - 160.0).abs() < 1e-4, "tc_out={}", out.t_cold_out);
+
+        // 2-shell 1-2 check: design with shells = 2
+        let ft2 = shell_and_tube_ft(180.0, 150.0, 140.0, 160.0, 2).unwrap();
+        let ua_2s = 60.0 / (dtm_design * ft2);
+        let out_2s = simulate_exchanger_fixed_ua(
+            Some(&h1),
+            Some(&c1),
+            180.0,
+            180.0,
+            140.0,
+            140.0,
+            1.0,
+            1.0,
+            ua_2s,
+            2,
+        )
+        .unwrap();
+        assert!(out_2s.converged);
+        assert!((out_2s.duty - 60.0).abs() < 1e-3);
+        assert!((out_2s.ft_factor - ft2).abs() < 1e-4);
+
+        // Steam heater utility check: Steam 220->220 heating C1 160->180 (60 kW)
+        let dtm_st = lmtd(220.0 - 160.0, 220.0 - 180.0).unwrap();
+        let ua_st = 60.0 / dtm_st;
+        let out_st = simulate_exchanger_fixed_ua(
+            None,
+            Some(&c1),
+            220.0,
+            220.0,
+            160.0,
+            160.0,
+            1.0,
+            1.0,
+            ua_st,
+            0,
+        )
+        .unwrap();
+        assert!(out_st.converged);
+        assert!((out_st.duty - 60.0).abs() < 1e-4);
+        assert!((out_st.t_cold_out - 180.0).abs() < 1e-4);
+
+        // 2. Full 6-exchanger Linnhoff MER network with splits: fixed-UA rating at design point
+        let streams = vec![
+            Stream::linear(1, "H1", 180.0, 80.0, -200.0),
+            Stream::linear(2, "H2", 150.0, 40.0, -440.0),
+            Stream::linear(3, "C1", 60.0, 180.0, 360.0),
+            Stream::linear(4, "C2", 30.0, 130.0, 260.0),
+        ];
+        let mut hen = HeatExchangerNetwork::new(streams, 10.0);
+        let steam = 1usize;
+        let cw = 2usize;
+        hen.add_utility(Utility::hot(steam, "Steam", 220.0, 220.0, 5.0, 100.0));
+        hen.add_utility(Utility::cold(cw, "CW", 15.0, 25.0, 2.0, 10.0));
+        hen.set_split(StreamSplit::new(2, vec![0.35, 0.65]).unwrap()).unwrap();
+        hen.set_split(StreamSplit::new(3, vec![140.0 / 240.0, 100.0 / 240.0]).unwrap()).unwrap();
+
+        hen.add_exchanger_explicit(
+            "E1",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+            ExchangerSide::ProcessStream { stream_id: 3, branch: None },
+            60.0, 180.0, 150.0, 140.0, 160.0, 0,
+        ).unwrap();
+        hen.add_exchanger_explicit(
+            "Heater-1",
+            ExchangerSide::Utility { utility_id: steam },
+            ExchangerSide::ProcessStream { stream_id: 3, branch: None },
+            60.0, 220.0, 220.0, 160.0, 180.0, 0,
+        ).unwrap();
+        hen.add_exchanger_explicit(
+            "E2",
+            ExchangerSide::ProcessStream { stream_id: 2, branch: Some(1) },
+            ExchangerSide::ProcessStream { stream_id: 4, branch: None },
+            260.0, 150.0, 50.0, 30.0, 130.0, 0,
+        ).unwrap();
+        hen.add_exchanger_explicit(
+            "E3",
+            ExchangerSide::ProcessStream { stream_id: 1, branch: None },
+            ExchangerSide::ProcessStream { stream_id: 3, branch: Some(0) },
+            140.0, 150.0, 80.0, 60.0, 140.0, 0,
+        ).unwrap();
+        hen.add_exchanger_explicit(
+            "E4",
+            ExchangerSide::ProcessStream { stream_id: 2, branch: Some(0) },
+            ExchangerSide::ProcessStream { stream_id: 3, branch: Some(1) },
+            100.0, 150.0, 150.0 - 100.0 / 1.4, 60.0, 140.0, 0,
+        ).unwrap();
+        hen.add_exchanger_explicit(
+            "Cooler-1",
+            ExchangerSide::ProcessStream { stream_id: 2, branch: None },
+            ExchangerSide::Utility { utility_id: cw },
+            80.0, 60.0, 40.0, 15.0, 25.0, 0,
+        ).unwrap();
+
+        let cm = CostModel::default();
+        let design_ua = hen.design_ua_map();
+        let (_sim_hen, sim_design) = hen
+            .simulate_fixed_ua(&cm, AnnualizationMode::StandardCrf, &[], &design_ua, None)
+            .unwrap();
+        assert!(sim_design.converged, "residual={}", sim_design.max_temp_residual);
+        assert!(!sim_design.has_crossover);
+        assert!((sim_design.total_recuperated_duty - 560.0).abs() < 1e-2);
+        assert!((sim_design.total_hot_utility - 60.0).abs() < 1e-2);
+        assert!((sim_design.total_cold_utility - 80.0).abs() < 1e-2);
+
+        // 3. Off-design perturbation: H1 supply rises 180 -> 200°C with SAME fixed UA!
+        let mut off_hen = hen.clone();
+        off_hen.streams[0].points[0].temperature = 200.0;
+        off_hen.streams[0].points[1].enthalpy = -240.0;
+        let (_off_sim, sim_pert) = off_hen
+            .simulate_fixed_ua(&cm, AnnualizationMode::StandardCrf, &[], &design_ua, None)
+            .unwrap();
+        assert!(sim_pert.converged);
+        // Hotter H1 transfers MORE recuperated heat and lowers fixed-UA Heater-1 duty!
+        assert!(sim_pert.total_recuperated_duty > 560.0 + 10.0);
+        assert!(sim_pert.total_hot_utility < 60.0);
     }
 }
