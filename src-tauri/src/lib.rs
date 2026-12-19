@@ -2,12 +2,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use hint_core::cost_catalog::{
-    equipment_catalog, estimate_cost_correlation, lang_factor_breakdown, material_catalog,
-    pressure_catalog, EquipmentTypeEntry, LangFactorBreakdown, LangProcessType,
-    MaterialFactorEntry, PressureFactorEntry, CEPCI_1999_BASE,
+    equipment_catalog, estimate_cost_correlation_detailed, lang_factor_breakdown,
+    material_catalog, pressure_catalog, CostCorrelationEstimate, EquipmentTypeEntry,
+    LangFactorBreakdown, LangProcessType, MaterialFactorEntry, PressureFactorEntry,
+    CEPCI_1999_BASE,
 };
 use hint_core::document::{AnalysisSettings, WorkspaceDocument};
 use hint_core::exergy::{analyze_exergy, ExergyAnalysisResult};
+use hint_core::expr::{sample_stream_formula, FormulaMode};
 use hint_core::feasibility::{analyze_feasibility, FeasibilityReport};
 use hint_core::hen::{
     DfpExchangerSegment, ExchangerProfilePoint, ExchangerSide, ExchangerSpec, HeatExchanger,
@@ -19,7 +21,7 @@ use hint_core::loops::{
     find_loops, find_paths, DisturbancesMatrix, HeatLoadLoop, HeatLoadPath, MaximumTree,
     NodeAdjacencyMatrix, ShiftCostPoint, ShiftStep,
 };
-use hint_core::model::{CostCorrelation, PhysicalProperties, Stream};
+use hint_core::model::{PhysicalProperties, Stream, StreamKind, TempEnthalpyPoint};
 use hint_core::pinch::{analyze_pinch, PinchResult};
 use hint_core::report::{generate_html_report, generate_markdown_report, ReportSections};
 use hint_core::retrofit::{analyze_retrofit, RetrofitAnalysisResult};
@@ -133,7 +135,10 @@ fn compute_analysis(document: WorkspaceDocument) -> WorkspaceAnalysis {
     let feasibility = analyze_feasibility(&active_streams, &pinch);
 
     let hen = document.to_hen();
-    let mut hen_eval = hen.evaluate(&document.cost_model);
+    let mut hen_eval = hen.evaluate_with_mode(
+        &document.cost_model,
+        document.settings.annualization_mode,
+    );
     let area_warnings = hen.check_integrity_area_warnings(&document.integrity_areas);
     hen_eval.issues.extend(area_warnings);
 
@@ -444,15 +449,46 @@ fn estimate_cost_correlation_cmd(
     material_id: String,
     pressure_id: String,
     cepci_current: f64,
-) -> Result<CostCorrelation, String> {
-    estimate_cost_correlation(&equipment_id, &material_id, &pressure_id, cepci_current)
+    area_m2: Option<f64>,
+) -> Result<CostCorrelationEstimate, String> {
+    estimate_cost_correlation_detailed(
+        &equipment_id,
+        &material_id,
+        &pressure_id,
+        cepci_current,
+        area_m2,
+    )
+}
+
+#[tauri::command]
+fn evaluate_enthalpy_formula_cmd(
+    formula: String,
+    mode: FormulaMode,
+    t_supply: f64,
+    t_target: f64,
+    h_total: f64,
+    num_segments: usize,
+    kind: StreamKind,
+) -> Result<Vec<TempEnthalpyPoint>, String> {
+    sample_stream_formula(
+        &formula,
+        mode,
+        t_supply,
+        t_target,
+        h_total,
+        num_segments,
+        kind,
+    )
 }
 
 #[tauri::command]
 fn analyze_retrofit_cmd(document: WorkspaceDocument) -> RetrofitAnalysisResult {
     let active_streams = document.active_streams();
     let hen = document.to_hen();
-    let hen_eval = hen.evaluate(&document.cost_model);
+    let hen_eval = hen.evaluate_with_mode(
+        &document.cost_model,
+        document.settings.annualization_mode,
+    );
     analyze_retrofit(
         &active_streams,
         &document.cost_model,
@@ -554,6 +590,7 @@ pub fn run() {
             verify_exchanger_thermal_cmd,
             get_cost_catalog_cmd,
             estimate_cost_correlation_cmd,
+            evaluate_enthalpy_formula_cmd,
             analyze_retrofit_cmd,
             run_sensitivity_cmd,
             evaluate_furnace_cmd,
