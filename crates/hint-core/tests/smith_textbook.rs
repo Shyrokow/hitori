@@ -164,7 +164,9 @@ fn cost_catalog_lang_factor_and_phi_factor_work() {
     let c_base = estimate_cost_correlation("default_st", "cs", "150", CEPCI_1999_BASE).unwrap();
     assert!((c_base.a - 4600.0).abs() < 1e-6);
     let c_ss = estimate_cost_correlation("default_st", "ss316", "300", CEPCI_1999_BASE).unwrap();
-    assert!(c_ss.b > c_base.b * 3.0);
+    // Exact HINT 2.2 formula: F_M,eff = 0.606 * 5.88^0.57, F_P(300 psi) = 1.15
+    let expected_mult = 0.606 * 5.88_f64.powf(0.57) * 1.15;
+    assert!((c_ss.b - c_base.b * expected_mult).abs() < 1e-6);
 
     let phi = mixed_spec_phi_factor(
         CostCorrelation { a: 10000.0, b: 849.0, c: 0.81 },

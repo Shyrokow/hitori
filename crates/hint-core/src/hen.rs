@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::document::AnnualizationMode;
 use crate::model::{CostCorrelation, Stream, StreamKind, TempEnthalpyPoint};
 use crate::pinch::{analyze_pinch, PinchResult};
 use crate::targeting::{compute_area_target, lmtd, CostModel};
@@ -913,8 +914,18 @@ impl HeatExchangerNetwork {
         }
     }
 
-    /// Evaluates the entire network: areas, costs, thermodynamic errors, Pinch rules, and stream balances.
+    /// Evaluates the entire network using standard CRF annualization.
     pub fn evaluate(&self, cost_model: &CostModel) -> NetworkEvaluation {
+        self.evaluate_with_mode(cost_model, AnnualizationMode::StandardCrf)
+    }
+
+    /// Evaluates the entire network: areas, costs, thermodynamic errors, Pinch rules, and stream balances,
+    /// using the selected capital annualization mode (`StandardCrf` vs `HintLegacy`).
+    pub fn evaluate_with_mode(
+        &self,
+        cost_model: &CostModel,
+        annualization_mode: AnnualizationMode,
+    ) -> NetworkEvaluation {
         let pinch = analyze_pinch(&self.streams, self.dt_min);
         let t_hot_p = pinch.t_pinch_hot();
         let t_cold_p = pinch.t_pinch_cold();
@@ -1214,7 +1225,10 @@ impl HeatExchangerNetwork {
         }
 
         let has_errors = all_issues.iter().any(|i| i.severity == IssueSeverity::Error);
-        let total_annual_cost = total_opex + total_capex * cost_model.annualization_factor();
+        let total_capex_adjusted =
+            cost_model.total_capital_with_mode(total_capex, annualization_mode);
+        let total_annual_cost = total_opex
+            + cost_model.annualized_capital_with_mode(total_capex, annualization_mode);
 
         NetworkEvaluation {
             dt_min: self.dt_min,
@@ -1225,7 +1239,7 @@ impl HeatExchangerNetwork {
             total_hot_utility: total_hot_util,
             total_cold_utility: total_cold_util,
             total_area,
-            total_capital_cost: total_capex,
+            total_capital_cost: total_capex_adjusted,
             total_operating_cost: total_opex,
             total_annual_cost,
             total_cross_pinch_heat: total_cross_pinch,

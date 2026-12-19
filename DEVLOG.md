@@ -182,6 +182,29 @@
    * Отчёт [docs/GHIDRA_RE_REPORT.md](docs/GHIDRA_RE_REPORT.md) дополнен Приложением А — картой ключевых адресов и функций `IntEn.exe`.
    * Синхронизированы со статусом `Hitori` v2.0 и итогами Ghidra все ранее созданные документы: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HINT_ORIGINAL_SPEC.md](docs/HINT_ORIGINAL_SPEC.md), [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md), [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md), [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md), [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) и [README.md](README.md).
 
-### Следующие шаги (открытый бэклог)
-* [ ] Ветка `feat/hint-exact-hx-and-splits`: переработка теплообменников (4 режима × 5 типов концов + итеративный решатель сети) и интервального расщепления потоков (`T_from`, `T_to_1`, `T_to_2`, ползунок `% / m·cp / H`, `Calculate temperatures`) в `hint-core` + `src-tauri` + `ui/`, синхронизация точных 22/33/6 стоимостных таблиц и расширение `.int` импорта/экспорта.
+### Фаза D2 — Этап 1 (`feat/core-exact-costs-and-formulas`): точные стоимости HINT 2.2, аннуитет и формулы `H(T) / T(H)`
+Утверждён 6-этапный план внедрения всех возможностей HINT 2.2 до релиза **`v0.3.0`** (зафиксирован в [docs/MASTER_PROJECT_DOC.md](docs/MASTER_PROJECT_DOC.md) §8.1). Выполнен **Этап 1**:
+1. **Точный каталог стоимостей (`crates/hint-core/src/cost_catalog.rs`):**
+   * Заменены приближённые значения на точные IEEE-754 таблицы из `FUN_00426f50` / `FUN_0043b360`: **все 22 типа ТО** (`hint_index: 0..21`, + сохранён пластинчатый ТО как расширение Hitori), **все 33 материала** (`Carbon Steel = 4`, точная формула $F_{M,\text{eff}} = 0.606 \cdot A^{0.13} \cdot F_{M,\text{base}}^{0.57}$ при заданной площади $A$ и $0.606 \cdot F_{M,\text{base}}^{0.57}$ на уровне потока), **все 6 классов давления** (вкл. `Full Vacuum = 1.05`).
+   * Добавлены `CostCorrelationSpec`, `CostCorrelationEstimate` (с проверкой $A \in [A_{\min}, A_{\max}]$ и предупреждением `area_warning`) и индексный расчёт `estimate_cost_correlation_by_spec`.
+2. **Совместимость аннуитета (`document.rs`, `targeting.rs`, `hen.rs`):**
+   * В `AnalysisSettings` добавлен переключатель `AnnualizationMode` (`StandardCrf` по Смиту по умолчанию vs `HintLegacy` — точный расчёт `FUN_0045a370`: $M_{\text{HINT}} = \frac{1}{N} \sum_{k=0}^{\lceil N \rceil - 1}(1+i)^k$, годовой CAPEX $= C_{\text{tot,HINT}} / N$). Применено единообразно в целеуказании и оценке сети ТО.
+3. **Парсер уравнений нелинейных потоков (`crates/hint-core/src/expr.rs`, `model.rs`):**
+   * Написан собственный zero-dep парсер математических выражений (`+ - * / ^`, научная нотация, `ln/log/log10/log2/exp/sqrt/abs/sin/cos/tan/pow/min/max`, `pi/e`, переменные `T/H/x`) и сэмплер `sample_stream_formula` для режимов `H = f(T)` и `T = f(H)` с нормализацией $H_0 = 0$ и проверкой физической монотонности.
+   * В `Stream` добавлены обратно совместимые опциональные поля `enthalpy_formula` и `cost_spec`.
+4. **Tauri IPC и UI (`src-tauri/src/lib.rs`, `WorkstationModals.tsx`, `InspectorPanel.tsx`):**
+   * Обновлён `estimate_cost_correlation_cmd` (поддержка опорной площади `area_m2` и возврат `CostCorrelationEstimate`), добавлена команда `evaluate_enthalpy_formula_cmd`.
+   * Обновлён **Мастер стоимости** (`CostAndLangModal`): 22+1 типов ТО, 33 материала, 6 давлений, поле опорной площади $A$, вывод $F_{M,\text{eff}}, F_P, \text{CEPCI}$ и предупреждение при выходе за $[A_{\min}, A_{\max}]$.
+   * В **Инспекторе потока** добавлена кнопка `f(T)` (генератор нелинейной кривой по формуле `H = f(T)` или `T = f(H)`), в **Инспекторе проекта** — переключатель `Аннуитет CAPEX` (`CRF Смита` / `HINT 2.2`).
+5. **Верификация Этапа 1:**
+   * `cargo test --offline --workspace`: **30/30 тестов PASS** (+7 новых тестов на таблицы Ghidra, аннуитет `FUN_0045a370` и парсер формул).
+   * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+   * `pnpm --dir ui typecheck && pnpm --dir ui build`: **0 ошибок**.
+
+### Следующие шаги (оставшиеся этапы плана `v0.3.0`)
+* [ ] **Этап 2 (`feat/hint-parametric-exchangers`):** параметрические ТО (`Dialog 138`, 4 режима × 5 типов концов), решатель 500 проходов, 7 правил `Run Status`.
+* [ ] **Этап 3 (`feat/hint-ranged-splits`):** интервальный 4-сегментный сплит (`Dialogs 151/152`, ползунок `% / m·cp / H`, `Calculate temperatures`), двойной клик в PDM.
+* [ ] **Этап 4 (`feat/parser-int-v22-full`):** полное чтение и запись всех 8 секций `.int` v22 + Golden/round-trip тесты.
+* [ ] **Этап 5 (`feat/core-ua-simulation-and-sensitivity`):** поверочная симуляция при фиксированном $UA$ (`FUN_004265d0`) + сетевой анализ чувствительности.
+* [ ] **Этап 6 (`feat/ui-hint-ux-polish` → `v0.3.0`):** `Shift+Click` петли/пути, контекстные меню, `Format`, `More Plots`, `Autosave`, печать, сборка `Hitori.exe` и релиз `v0.3.0`.
 * [ ] *(Отложено)* Фаза E: `crates/hint-ai` — ИИ-ассистент через tool-calling к `hint-core`.

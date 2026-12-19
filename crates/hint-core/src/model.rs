@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::cost_catalog::CostCorrelationSpec;
+
 /// 2D rectangle (used for Grid Diagram layout compatibility with legacy HINT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Rect {
@@ -252,6 +254,12 @@ pub struct Stream {
     /// Optional Integrity Area assignment.
     #[serde(default)]
     pub integrity_area_id: Option<usize>,
+    /// Optional symbolic `H = f(T)` or `T = f(H)` formula used to generate piecewise points.
+    #[serde(default)]
+    pub enthalpy_formula: Option<String>,
+    /// Optional HINT 2.2 cost correlation wizard indices (type, material, pressure, CEPCI).
+    #[serde(default)]
+    pub cost_spec: Option<CostCorrelationSpec>,
 }
 
 impl Stream {
@@ -281,6 +289,8 @@ impl Stream {
             physical_props: PhysicalProperties::default(),
             htc_correlation_id: None,
             integrity_area_id: None,
+            enthalpy_formula: None,
+            cost_spec: None,
         }
     }
 
@@ -308,6 +318,8 @@ impl Stream {
             physical_props: PhysicalProperties::default(),
             htc_correlation_id: None,
             integrity_area_id: None,
+            enthalpy_formula: None,
+            cost_spec: None,
         }
     }
 
