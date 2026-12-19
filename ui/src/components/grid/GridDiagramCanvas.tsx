@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
   GitFork,
@@ -6,11 +6,16 @@ import {
   Link2,
   MousePointer,
   Scissors,
+  Sliders,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { saveExportedText } from "../../api/tauriBridge";
+import {
+  DEFAULT_GRID_FORMAT,
+  type GridFormatSettings,
+} from "../modals/GridFormatAndPlotsModals";
 import {
   streamDh,
   streamKind,
@@ -41,14 +46,27 @@ interface GridDiagramCanvasProps {
   onToolModeChange: (m: GridToolMode) => void;
   showUtilities: boolean;
   onToggleUtilities: () => void;
+  format?: GridFormatSettings;
+  onOpenFormatModal: () => void;
   highlightedLoop: HeatLoadLoop | null;
   highlightedPath: HeatLoadPath | null;
   onClearHighlight: () => void;
   onOpenNewExchangerSpec: (hot: ExchangerSide, cold: ExchangerSide) => void;
   onOpenEditExchangerSpec: (exchangerId: number) => void;
   onOpenSplitModal: (streamId: number, initialTFrom?: number | null) => void;
+  onOpenHtcWizard: (streamId: number) => void;
+  onOpenCostWizard: (targetStreamId: number | null) => void;
+  onOpenThermalVerify: (exchangerId: number) => void;
+  onRemoveExchanger: (exchangerId: number) => void;
+  onRemoveStream: (streamId: number) => void;
+  onRemoveUtility: (utilityId: number) => void;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
 }
+
+type GridContextMenu =
+  | { kind: "stream"; id: number; label: string; x: number; y: number }
+  | { kind: "exchanger"; id: number; label: string; x: number; y: number }
+  | { kind: "utility"; id: number; label: string; x: number; y: number };
 
 function sideKey(side: ExchangerSide): string {
   if ("ProcessStream" in side) {
@@ -65,12 +83,20 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   onToolModeChange,
   showUtilities,
   onToggleUtilities,
+  format = DEFAULT_GRID_FORMAT,
+  onOpenFormatModal,
   highlightedLoop,
   highlightedPath,
   onClearHighlight,
   onOpenNewExchangerSpec,
   onOpenEditExchangerSpec,
   onOpenSplitModal,
+  onOpenHtcWizard,
+  onOpenCostWizard,
+  onOpenThermalVerify,
+  onRemoveExchanger,
+  onRemoveStream,
+  onRemoveUtility,
   onApplyShift,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -84,10 +110,74 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     label: string;
   } | null>(null);
 
-  // Inline loop/path shift state
-  const activeSteps: ShiftStep[] | null = highlightedLoop?.steps ?? highlightedPath?.steps ?? null;
-  const maxPos = highlightedLoop?.max_shift_positive ?? highlightedPath?.max_shift_positive ?? 100;
-  const maxNeg = highlightedLoop?.max_shift_negative ?? highlightedPath?.max_shift_negative ?? 100;
+  // Manual Shift+Click loop/path selection (HINT parity)
+  const [manualSteps, setManualSteps] = useState<ShiftStep[]>([]);
+  const [ctxMenu, setCtxMenu] = useState<GridContextMenu | null>(null);
+
+  useEffect(() => {
+    const closeMenu = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCtxMenu(null);
+        setManualSteps([]);
+      }
+    };
+    window.addEventListener("click", closeMenu);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", closeMenu);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  // Drop deleted exchangers from manualSteps automatically
+  useEffect(() => {
+    const existing = new Set(analysis.document.exchangers.map((e) => e.id));
+    setManualSteps((prev) => {
+      const filtered = prev.filter((st) => existing.has(st.exchanger_id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [analysis.document.exchangers]);
+
+  const toggleManualStep = (exchangerId: number) => {
+    onClearHighlight();
+    setManualSteps((prev) => {
+      const idx = prev.findIndex((st) => st.exchanger_id === exchangerId);
+      if (idx >= 0) {
+        return prev.filter((st) => st.exchanger_id !== exchangerId);
+      }
+      const nextSign = prev.length % 2 === 0 ? 1 : -1;
+      return [...prev, { exchanger_id: exchangerId, sign: nextSign }];
+    });
+  };
+
+  // Inline loop/path shift state (manual Shift+Click takes priority when active)
+  const isManualSelection = manualSteps.length > 0;
+  const activeSteps: ShiftStep[] | null = isManualSelection
+    ? manualSteps
+    : highlightedLoop?.steps ?? highlightedPath?.steps ?? null;
+
+  const { maxPos, maxNeg } = useMemo(() => {
+    if (!isManualSelection) {
+      return {
+        maxPos: highlightedLoop?.max_shift_positive ?? highlightedPath?.max_shift_positive ?? 100,
+        maxNeg: highlightedLoop?.max_shift_negative ?? highlightedPath?.max_shift_negative ?? 100,
+      };
+    }
+    const duties = new Map(analysis.document.exchangers.map((e) => [e.id, e.duty]));
+    let posLim = Infinity;
+    let negLim = Infinity;
+    for (const st of manualSteps) {
+      const q = duties.get(st.exchanger_id) ?? 0;
+      if (st.sign < 0) posLim = Math.min(posLim, q);
+      if (st.sign > 0) negLim = Math.min(negLim, q);
+    }
+    return {
+      maxPos: Number.isFinite(posLim) ? posLim : 200,
+      maxNeg: Number.isFinite(negLim) ? negLim : 200,
+    };
+  }, [isManualSelection, manualSteps, highlightedLoop, highlightedPath, analysis.document.exchangers]);
+
   const [shiftQ, setShiftQ] = useState(10);
 
   const { document: doc, pinch, hen_eval, feasibility, utility_placement } = analysis;
@@ -116,13 +206,14 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     [doc.utilities]
   );
 
-  // Layout geometry constants
+  // Layout geometry constants (driven by Grid Format dialog)
   const W = 1040;
   const X_LEFT = 150;
   const X_RIGHT = 890;
   const X_PINCH = 520;
-  const ROW_STEP = 54;
-  const BRANCH_GAP = 22;
+  const ROW_STEP = format.rowStep;
+  const BRANCH_GAP = format.branchGap;
+  const fs = format.fontSize;
 
   // Map every stream (and its split branches) and utility to exact Y coordinates
   const layout = useMemo(() => {
@@ -209,7 +300,7 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     }
 
     return { yMap, streamRows, utilRows, dividerY, totalH: Math.max(360, curY + 26), tMin, tMax };
-  }, [hotStreams, coldStreams, hotUtilities, coldUtilities, doc.splits, doc.project.streams, showUtilities, uT]);
+  }, [hotStreams, coldStreams, hotUtilities, coldUtilities, doc.splits, doc.project.streams, showUtilities, uT, ROW_STEP, BRANCH_GAP]);
 
   // Map a temperature T on a Hot or Cold stream to X coordinate (higher T on LEFT, lower T on RIGHT)
   const tempToX = (t: number, kind: "Hot" | "Cold"): number => {
@@ -326,7 +417,7 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     <div className="flex flex-col h-full w-full overflow-hidden" style={{ background: "var(--bg-paper)" }}>
       {/* Grid Diagram CAD Sub-Toolbar */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 border-b shrink-0"
+        className="no-print flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 border-b shrink-0"
         style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
       >
         <div className="flex items-center gap-1">
@@ -396,28 +487,46 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
           <button className="cad-btn" onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))}>
             <ZoomIn size={12} />
           </button>
+          <button className="cad-btn" onClick={onOpenFormatModal} title="Формат диаграммы (шрифт, шаг потоков, подписи)">
+            <Sliders size={12} /> Формат
+          </button>
           <button className="cad-btn" onClick={handleExportSvg}>
             <Download size={12} /> SVG
           </button>
         </div>
       </div>
 
-      {/* Inline Loop/Path Shift Bar when a loop or path is highlighted */}
+      {/* Inline Loop/Path Shift Bar when a loop, path, or Shift+Click manual sequence is active */}
       {activeSteps && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b text-[11.5px]"
+          className="no-print flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b text-[11.5px]"
           style={{ background: "var(--recovery-soft)", borderColor: "var(--recovery)" }}
         >
           <div className="flex items-center gap-2">
             <Scissors size={13} style={{ color: "var(--recovery)" }} />
             <span className="font-semibold">
-              {highlightedLoop ? "Выделена петля" : "Выделен утилитный путь"}:{" "}
+              {isManualSelection
+                ? "Ручная петля/путь (Shift+клик)"
+                : highlightedLoop
+                ? "Выделена петля"
+                : "Выделен утилитный путь"}:{" "}
               <span className="num">
                 {activeSteps.map((s) => `${s.sign > 0 ? "+" : "−"}E${s.exchanger_id}`).join(" → ")}
               </span>
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {isManualSelection && (
+              <button
+                className="cad-btn"
+                onClick={() =>
+                  setManualSteps((prev) => prev.map((s) => ({ ...s, sign: -s.sign })))
+                }
+                title="Инвертировать знаки +ΔQ / −ΔQ"
+              >
+                ± Знаки
+              </button>
+            )}
             <span>Сдвиг ΔQ (кВт):</span>
             <input
               type="range"
@@ -436,11 +545,14 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             />
             <button
               className="cad-btn cad-btn-primary"
-              onClick={() => onApplyShift(activeSteps, shiftQ)}
+              onClick={async () => {
+                await onApplyShift(activeSteps, shiftQ);
+                setManualSteps([]);
+              }}
             >
               Применить ΔQ
             </button>
-            {highlightedLoop && (
+            {highlightedLoop && !isManualSelection && (
               <button
                 className="cad-btn"
                 onClick={() => onApplyShift(activeSteps, highlightedLoop.max_shift_positive)}
@@ -449,7 +561,13 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 Разорвать (+{highlightedLoop.max_shift_positive.toFixed(1)} кВт)
               </button>
             )}
-            <button className="cad-btn" onClick={onClearHighlight}>
+            <button
+              className="cad-btn"
+              onClick={() => {
+                setManualSteps([]);
+                onClearHighlight();
+              }}
+            >
               <X size={12} />
             </button>
           </div>
@@ -479,12 +597,12 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
           <rect x={X_LEFT} y={24} width={X_RIGHT - X_LEFT} height={layout.totalH - 36} fill="none" stroke="var(--grid-major)" strokeWidth={1} />
 
           {/* Pinch vertical line & zone captions */}
-          {tpHot !== null && tpCold !== null && (
+          {format.showPinchBand && tpHot !== null && tpCold !== null && (
             <g>
-              <text x={(X_LEFT + X_PINCH) / 2} y={16} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--text-muted)">
+              <text x={(X_LEFT + X_PINCH) / 2} y={16} textAnchor="middle" fontSize={fs} fontWeight={700} fill="var(--text-muted)">
                 ВЫШЕ ПИНЧА (ТЕПЛОВОЙ СТОК)
               </text>
-              <text x={(X_PINCH + X_RIGHT) / 2} y={16} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--text-muted)">
+              <text x={(X_PINCH + X_RIGHT) / 2} y={16} textAnchor="middle" fontSize={fs} fontWeight={700} fill="var(--text-muted)">
                 НИЖЕ ПИНЧА (ТЕПЛОВОЙ ИСТОЧНИК)
               </text>
               <line
@@ -497,14 +615,14 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 strokeDasharray="6 4"
               />
               <rect x={X_PINCH - 68} y={24} width={136} height={19} rx={3} fill="var(--pinch-soft)" stroke="var(--pinch)" strokeWidth={1} />
-              <text x={X_PINCH} y={37} textAnchor="middle" fontSize={10.5} fontWeight={700} fill="var(--pinch)" className="num">
+              <text x={X_PINCH} y={37} textAnchor="middle" fontSize={fs + 0.5} fontWeight={700} fill="var(--pinch)" className="num">
                 {tpHot.toFixed(1)} | {tpCold.toFixed(1)} {uT}
               </text>
             </g>
           )}
 
           {/* Utility Pinch vertical violet lines */}
-          {utility_placement.utility_pinches.map((up, i) => {
+          {format.showPinchBand && utility_placement.utility_pinches.map((up, i) => {
             const ux = tempToX(up.t_hot_actual, "Hot");
             return (
               <g key={`up-${i}`}>
@@ -546,6 +664,12 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 key={`util-${ur.id}`}
                 className="cursor-pointer"
                 onClick={(e) => handleSideClick(e, ur.kind === "Hot" ? "hot" : "cold", side, ur.name)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelect({ kind: "utility", id: ur.id });
+                  setCtxMenu({ kind: "utility", id: ur.id, label: `U${ur.id}: ${ur.name}`, x: e.clientX, y: e.clientY });
+                }}
               >
                 <rect
                   x={X_LEFT}
@@ -594,7 +718,21 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             );
 
             return (
-              <g key={`stream-${s.id}`}>
+              <g
+                key={`stream-${s.id}`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelect({ kind: "stream", id: s.id });
+                  setCtxMenu({
+                    kind: "stream",
+                    id: s.id,
+                    label: `${isHot ? "H" : "C"}${s.id}: ${s.name || (isHot ? "Горячий" : "Холодный")}`,
+                    x: e.clientX,
+                    y: e.clientY,
+                  });
+                }}
+              >
                 {/* Selection / Integrity highlight strip */}
                 {(isSel || areaObj) && (
                   <rect
@@ -622,16 +760,18 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                     )
                   }
                 >
-                  <text x={18} y={y - 3} fontSize={11} fontWeight={700} fill={color}>
+                  <text x={18} y={y - 3} fontSize={fs + 1} fontWeight={700} fill={color}>
                     {isHot ? "H" : "C"}
                     {s.id}{" "}
                     <tspan fontWeight={500} fill="var(--text-main)">
                       {(s.name || (isHot ? "Горячий" : "Холодный")).slice(0, 15)}
                     </tspan>
                   </text>
-                  <text x={18} y={y + 11} fontSize={9.5} fill="var(--text-muted)" className="num">
-                    {s.is_phase_change ? "фаз. перех." : `CP=${mcp?.toFixed(2) ?? "—"}`} · {Math.abs(streamDh(s)).toFixed(0)} кВт
-                  </text>
+                  {format.showStreamCp && (
+                    <text x={18} y={y + 11} fontSize={Math.max(8, fs - 0.5)} fill="var(--text-muted)" className="num">
+                      {s.is_phase_change ? "фаз. перех." : `CP=${mcp?.toFixed(2) ?? "—"}`} · {Math.abs(streamDh(s)).toFixed(0)} кВт
+                    </text>
+                  )}
                 </g>
 
                 {/* Main Rail OR Ranged 4-Segment Split Parallel Branches (HINT Dialog 151/152) */}
@@ -805,10 +945,10 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 )}
 
                 {/* Endpoint temperatures */}
-                <text x={safeX1 - 4} y={y - 5} textAnchor="end" fontSize={10} fontWeight={600} fill="var(--text-main)" className="num">
+                <text x={safeX1 - 4} y={y - 5} textAnchor="end" fontSize={fs} fontWeight={600} fill="var(--text-main)" className="num">
                   {(isHot ? ts : tt).toFixed(1)}
                 </text>
-                <text x={safeX2 + 4} y={y - 5} textAnchor="start" fontSize={10} fontWeight={600} fill="var(--text-main)" className="num">
+                <text x={safeX2 + 4} y={y - 5} textAnchor="start" fontSize={fs} fontWeight={600} fill="var(--text-main)" className="num">
                   {(isHot ? tt : ts).toFixed(1)}
                 </text>
 
@@ -838,11 +978,11 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 )}
 
                 {/* Right remaining duty indicator */}
-                {!feasBadge && stStatus && (
+                {format.showRemainingDuty && !feasBadge && stStatus && (
                   <text
                     x={X_RIGHT + 14}
                     y={y + 4}
-                    fontSize={10}
+                    fontSize={fs}
                     className="num"
                     fill={
                       stStatus.over_assigned
@@ -893,12 +1033,22 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   className="cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSelect({ kind: "exchanger", id: hx.id });
+                    if (e.shiftKey) {
+                      toggleManualStep(hx.id);
+                    } else {
+                      onSelect({ kind: "exchanger", id: hx.id });
+                    }
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                     onSelect({ kind: "exchanger", id: hx.id });
                     onOpenEditExchangerSpec(hx.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSelect({ kind: "exchanger", id: hx.id });
+                    setCtxMenu({ kind: "exchanger", id: hx.id, label: `ТО #${hx.id} (${hx.name})`, x: e.clientX, y: e.clientY });
                   }}
                 >
                   <line
@@ -911,47 +1061,55 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   />
                   {/* Hot node */}
                   <circle cx={x} cy={yHot} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
-                  <text x={x} y={yHot + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={strokeCol} className="num">
+                  <text x={x} y={yHot + 3.5} textAnchor="middle" fontSize={fs} fontWeight={700} fill={strokeCol} className="num">
                     {hx.id}
                   </text>
                   {/* Cold node */}
                   <circle cx={x} cy={yCold} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
-                  <text x={x} y={yCold + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={strokeCol} className="num">
+                  <text x={x} y={yCold + 3.5} textAnchor="middle" fontSize={fs} fontWeight={700} fill={strokeCol} className="num">
                     {hx.id}
                   </text>
                   {/* Duty badge at midpoint */}
-                  <rect
-                    x={x - 27}
-                    y={yMid - 9}
-                    width={54}
-                    height={17}
-                    rx={3}
-                    fill="var(--bg-paper)"
-                    stroke={strokeCol}
-                    strokeWidth={1}
-                  />
-                  <text x={x} y={yMid + 3} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={strokeCol} className="num">
-                    {hx.duty.toFixed(0)}
-                  </text>
+                  {format.showDutyBadges && (
+                    <>
+                      <rect
+                        x={x - 27}
+                        y={yMid - 9}
+                        width={54}
+                        height={17}
+                        rx={3}
+                        fill="var(--bg-paper)"
+                        stroke={strokeCol}
+                        strokeWidth={1}
+                      />
+                      <text x={x} y={yMid + 3} textAnchor="middle" fontSize={Math.max(8, fs - 0.5)} fontWeight={700} fill={strokeCol} className="num">
+                        {hx.duty.toFixed(0)}
+                      </text>
+                    </>
+                  )}
                   {/* Loop sign pill */}
                   {loopSign && (
-                    <text x={x + 15} y={yHot - 10} fontSize={10} fontWeight={800} fill={strokeCol} className="num">
+                    <text x={x + 15} y={yHot - 10} fontSize={fs} fontWeight={800} fill={strokeCol} className="num">
                       {loopSign > 0 ? "+ΔQ" : "−ΔQ"}
                     </text>
                   )}
                   {/* Inline endpoint temperatures */}
-                  <text x={x - 15} y={yHot - 10} textAnchor="end" fontSize={8.5} fill="var(--text-muted)" className="num">
-                    {hx.t_hot_in.toFixed(1)}
-                  </text>
-                  <text x={x + 15} y={yHot + 17} textAnchor="start" fontSize={8.5} fill="var(--text-muted)" className="num">
-                    {hx.t_hot_out.toFixed(1)}
-                  </text>
-                  <text x={x - 15} y={yCold - 10} textAnchor="end" fontSize={8.5} fill="var(--text-muted)" className="num">
-                    {hx.t_cold_out.toFixed(1)}
-                  </text>
-                  <text x={x + 15} y={yCold + 17} textAnchor="start" fontSize={8.5} fill="var(--text-muted)" className="num">
-                    {hx.t_cold_in.toFixed(1)}
-                  </text>
+                  {format.showInlineTemps && (
+                    <>
+                      <text x={x - 15} y={yHot - 10} textAnchor="end" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                        {hx.t_hot_in.toFixed(1)}
+                      </text>
+                      <text x={x + 15} y={yHot + 17} textAnchor="start" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                        {hx.t_hot_out.toFixed(1)}
+                      </text>
+                      <text x={x - 15} y={yCold - 10} textAnchor="end" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                        {hx.t_cold_out.toFixed(1)}
+                      </text>
+                      <text x={x + 15} y={yCold + 17} textAnchor="start" fontSize={Math.max(7.5, fs - 1.5)} fill="var(--text-muted)" className="num">
+                        {hx.t_cold_in.toFixed(1)}
+                      </text>
+                    </>
+                  )}
                 </g>
               );
             }
@@ -968,12 +1126,22 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                 className="cursor-pointer"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelect({ kind: "exchanger", id: hx.id });
+                  if (e.shiftKey) {
+                    toggleManualStep(hx.id);
+                  } else {
+                    onSelect({ kind: "exchanger", id: hx.id });
+                  }
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   onSelect({ kind: "exchanger", id: hx.id });
                   onOpenEditExchangerSpec(hx.id);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelect({ kind: "exchanger", id: hx.id });
+                  setCtxMenu({ kind: "exchanger", id: hx.id, label: `${kind === "Heater" ? "H" : "C"}${hx.id} (${hx.name})`, x: e.clientX, y: e.clientY });
                 }}
               >
                 {showUtilities && yUtil !== undefined && (
@@ -987,16 +1155,163 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   stroke={loopSign ? strokeCol : hasErr || hasCross ? "var(--danger)" : uColor}
                   strokeWidth={isSel || loopSign ? 2.6 : 1.9}
                 />
-                <text x={x} y={yNode + 4} textAnchor="middle" fontSize={10.5} fontWeight={800} fill={uColor} className="num">
+                <text x={x} y={yNode + 4} textAnchor="middle" fontSize={fs + 0.5} fontWeight={800} fill={uColor} className="num">
                   {kind === "Heater" ? `H${hx.id}` : `C${hx.id}`}
                 </text>
-                <text x={x} y={yNode + 24} textAnchor="middle" fontSize={9.5} fontWeight={600} fill={uColor} className="num">
-                  {hx.duty.toFixed(0)} кВт
-                </text>
+                {loopSign && (
+                  <text x={x + 15} y={yNode - 10} fontSize={fs} fontWeight={800} fill={strokeCol} className="num">
+                    {loopSign > 0 ? "+ΔQ" : "−ΔQ"}
+                  </text>
+                )}
+                {format.showDutyBadges && (
+                  <text x={x} y={yNode + 24} textAnchor="middle" fontSize={Math.max(8, fs - 0.5)} fontWeight={600} fill={uColor} className="num">
+                    {hx.duty.toFixed(0)} кВт
+                  </text>
+                )}
               </g>
             );
           })}
         </svg>
+
+        {/* Right-Click CAD Context Menu */}
+        {ctxMenu && (
+          <div
+            className="no-print fixed z-50 min-w-[215px] py-1 border rounded-xs shadow-xl text-[11.5px]"
+            style={{
+              left: Math.min(ctxMenu.x, window.innerWidth - 230),
+              top: Math.min(ctxMenu.y, window.innerHeight - 210),
+              background: "var(--bg-paper)",
+              borderColor: "var(--border)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-2.5 py-1 text-[10.5px] font-bold border-b truncate"
+              style={{ color: "var(--text-muted)", borderColor: "var(--border-subtle)" }}
+            >
+              {ctxMenu.label}
+            </div>
+            {ctxMenu.kind === "stream" && (
+              <>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onSelect({ kind: "stream", id: ctxMenu.id });
+                    setCtxMenu(null);
+                  }}
+                >
+                  Свойства потока (Инспектор)
+                </button>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onOpenSplitModal(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Разветвить / сплит (Dialog 151)…
+                </button>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onOpenHtcWizard(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Мастер теплоотдачи h (10 формул)…
+                </button>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onOpenCostWizard(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Мастер стоимости (CEPCI)…
+                </button>
+                <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  style={{ color: "var(--danger)" }}
+                  onClick={() => {
+                    onRemoveStream(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Удалить поток
+                </button>
+              </>
+            )}
+            {ctxMenu.kind === "exchanger" && (
+              <>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onOpenEditExchangerSpec(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Спецификация ТО (Dialog 138)…
+                </button>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    toggleManualStep(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  {manualSteps.some((s) => s.exchanger_id === ctxMenu.id)
+                    ? "Убрать из ручной петли/пути"
+                    : "Добавить в ручную петлю/путь (Shift+клик)"}
+                </button>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onOpenThermalVerify(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Поверочный тепловой расчёт (НПЗ)…
+                </button>
+                <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  style={{ color: "var(--danger)" }}
+                  onClick={() => {
+                    onRemoveExchanger(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Удалить теплообменник
+                </button>
+              </>
+            )}
+            {ctxMenu.kind === "utility" && (
+              <>
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  onClick={() => {
+                    onSelect({ kind: "utility", id: ctxMenu.id });
+                    setCtxMenu(null);
+                  }}
+                >
+                  Свойства утилиты (Инспектор)
+                </button>
+                <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                <button
+                  className="w-full px-2.5 py-1 text-left hover:bg-[var(--bg-hover)]"
+                  style={{ color: "var(--danger)" }}
+                  onClick={() => {
+                    onRemoveUtility(ctxMenu.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  Удалить утилиту
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

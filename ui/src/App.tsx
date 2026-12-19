@@ -76,6 +76,12 @@ import {
   ThermalVerifyModal,
 } from "./components/modals/WorkstationModals";
 import { ExchangerSpecModal } from "./components/modals/ExchangerSpecModal";
+import {
+  DEFAULT_GRID_FORMAT,
+  GridFormatModal,
+  MorePlotsModal,
+  type GridFormatSettings,
+} from "./components/modals/GridFormatAndPlotsModals";
 import { SplitStreamModal } from "./components/modals/SplitStreamModal";
 import {
   defaultPhysicalProps,
@@ -127,7 +133,18 @@ type ActiveModal =
   | { kind: "feasibility" }
   | { kind: "areas" }
   | { kind: "report" }
+  | { kind: "gridFormat" }
+  | { kind: "morePlots" }
   | { kind: "about" };
+
+const AUTOSAVE_DOC_KEY = "hitori_autosave_doc_v1";
+const AUTOSAVE_CFG_KEY = "hitori_autosave_minutes_v1";
+const GRID_FORMAT_KEY = "hitori_grid_format_v1";
+
+interface AutosavePayload {
+  savedAt: string;
+  document: WorkspaceDocument;
+}
 
 type MenuId =
   | "file"
@@ -166,8 +183,44 @@ export function App() {
   const [selected, setSelected] = useState<SelectedEntity>({ kind: "none" });
   const [toolMode, setToolMode] = useState<GridToolMode>("select");
   const [showUtilitiesOnGrid, setShowUtilitiesOnGrid] = useState(true);
+  const [gridFormat, setGridFormat] = useState<GridFormatSettings>(() => {
+    try {
+      const raw = localStorage.getItem(GRID_FORMAT_KEY);
+      if (raw) return { ...DEFAULT_GRID_FORMAT, ...JSON.parse(raw) };
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_GRID_FORMAT;
+  });
   const [highlightedLoop, setHighlightedLoop] = useState<HeatLoadLoop | null>(null);
   const [highlightedPath, setHighlightedPath] = useState<HeatLoadPath | null>(null);
+
+  // Autosave & crash-recovery state
+  const [autosaveMinutes, setAutosaveMinutes] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(AUTOSAVE_CFG_KEY);
+      if (raw !== null) {
+        const n = Number(raw);
+        if ([0, 1, 2, 5].includes(n)) return n;
+      }
+    } catch {
+      // ignore
+    }
+    return 2;
+  });
+  const [lastAutosaveAt, setLastAutosaveAt] = useState<string | null>(null);
+  const [recoveryDraft, setRecoveryDraft] = useState<AutosavePayload | null>(() => {
+    try {
+      const raw = localStorage.getItem(AUTOSAVE_DOC_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as AutosavePayload;
+        if (parsed?.document?.project) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
 
   // Modals, Menus & Status
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
@@ -185,6 +238,43 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+
+  // Persist grid format & autosave interval
+  useEffect(() => {
+    try {
+      localStorage.setItem(GRID_FORMAT_KEY, JSON.stringify(gridFormat));
+    } catch {
+      // ignore
+    }
+  }, [gridFormat]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AUTOSAVE_CFG_KEY, String(autosaveMinutes));
+    } catch {
+      // ignore
+    }
+  }, [autosaveMinutes]);
+
+  // Periodic Autosave timer when project has unsaved edits
+  useEffect(() => {
+    if (autosaveMinutes <= 0 || !dirty || !analysis) return;
+    const ms = autosaveMinutes * 60 * 1000;
+    const timer = window.setInterval(() => {
+      try {
+        const now = new Date().toLocaleTimeString("ru-RU", {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        const payload: AutosavePayload = { savedAt: now, document: analysis.document };
+        localStorage.setItem(AUTOSAVE_DOC_KEY, JSON.stringify(payload));
+        setLastAutosaveAt(now);
+      } catch {
+        // ignore quota errors
+      }
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [autosaveMinutes, dirty, analysis]);
 
   // Close menus on outside click
   useEffect(() => {
@@ -390,6 +480,12 @@ export function App() {
       await saveJsonFile(path, analysis.document);
       setCurrentFilePath(path);
       setDirty(false);
+      setRecoveryDraft(null);
+      try {
+        localStorage.removeItem(AUTOSAVE_DOC_KEY);
+      } catch {
+        // ignore
+      }
     } catch (err) {
       setErrorMsg(`Ошибка сохранения: ${String(err)}`);
     }
@@ -672,6 +768,11 @@ export function App() {
           void handleOpenFile();
           return;
         }
+        if (k === "p") {
+          e.preventDefault();
+          window.print();
+          return;
+        }
         if (k === "t" && !isEditing) {
           e.preventDefault();
           setActiveTab("grid");
@@ -739,6 +840,8 @@ export function App() {
             onToolModeChange={setToolMode}
             showUtilities={showUtilitiesOnGrid}
             onToggleUtilities={() => setShowUtilitiesOnGrid((v) => !v)}
+            format={gridFormat}
+            onOpenFormatModal={() => setModal({ kind: "gridFormat" })}
             highlightedLoop={highlightedLoop}
             highlightedPath={highlightedPath}
             onClearHighlight={() => {
@@ -754,6 +857,42 @@ export function App() {
             onOpenSplitModal={(streamId, initialTFrom) =>
               setModal({ kind: "split", streamId, initialTFrom })
             }
+            onOpenHtcWizard={(streamId) => setModal({ kind: "htc", streamId })}
+            onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
+            onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
+            onRemoveExchanger={(exchangerId) => void handleRemoveExchanger(exchangerId)}
+            onRemoveStream={(streamId) => {
+              handleUpdateDocument((d) => ({
+                ...d,
+                project: {
+                  ...d.project,
+                  streams: d.project.streams.filter((s) => s.id !== streamId),
+                },
+                splits: d.splits.filter((sp) => sp.stream_id !== streamId),
+                exchangers: d.exchangers.filter(
+                  (ex) =>
+                    !(
+                      ("ProcessStream" in ex.hot && ex.hot.ProcessStream.stream_id === streamId) ||
+                      ("ProcessStream" in ex.cold && ex.cold.ProcessStream.stream_id === streamId)
+                    )
+                ),
+              }));
+              setSelected({ kind: "none" });
+            }}
+            onRemoveUtility={(utilityId) => {
+              handleUpdateDocument((d) => ({
+                ...d,
+                utilities: d.utilities.filter((u) => u.id !== utilityId),
+                exchangers: d.exchangers.filter(
+                  (ex) =>
+                    !(
+                      ("Utility" in ex.hot && ex.hot.Utility.utility_id === utilityId) ||
+                      ("Utility" in ex.cold && ex.cold.Utility.utility_id === utilityId)
+                    )
+                ),
+              }));
+              setSelected({ kind: "none" });
+            }}
             onApplyShift={handleApplyShift}
           />
         );
@@ -852,7 +991,7 @@ export function App() {
       {/* ===================== 1. DESKTOP MENU BAR (26px) ===================== */}
       <div
         ref={menuRef}
-        className="h-[26px] shrink-0 px-2 border-b flex items-center justify-between"
+        className="no-print h-[26px] shrink-0 px-2 border-b flex items-center justify-between"
         style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
       >
         <div className="flex items-center gap-0.5">
@@ -873,6 +1012,12 @@ export function App() {
               <MenuItem label="Экспорт в HINT 2.2 (*.int)…" disabled={!analysis} onClick={() => void handleExportInt()} />
               <MenuDivider />
               <MenuItem label="Инженерный отчёт (HTML / MD)…" disabled={!analysis} onClick={() => setModal({ kind: "report" })} />
+              <MenuItem label="Печать текущей схемы / графика…" shortcut="Ctrl+P" disabled={!analysis} onClick={() => window.print()} />
+              <MenuDivider />
+              <MenuItem label="Автосохранение: Выкл" checked={autosaveMinutes === 0} onClick={() => setAutosaveMinutes(0)} />
+              <MenuItem label="Автосохранение: каждые 1 мин" checked={autosaveMinutes === 1} onClick={() => setAutosaveMinutes(1)} />
+              <MenuItem label="Автосохранение: каждые 2 мин" checked={autosaveMinutes === 2} onClick={() => setAutosaveMinutes(2)} />
+              <MenuItem label="Автосохранение: каждые 5 мин" checked={autosaveMinutes === 5} onClick={() => setAutosaveMinutes(5)} />
             </>
           )}
 
@@ -917,6 +1062,7 @@ export function App() {
               <MenuDivider />
               <MenuItem label="Разделение экрана (Split View)" checked={splitView} onClick={() => setSplitView((v) => !v)} />
               <MenuItem label="Показывать шины утилит на сетке" shortcut="Shift+M" checked={showUtilitiesOnGrid} onClick={() => setShowUtilitiesOnGrid((v) => !v)} />
+              <MenuItem label="Формат сеточной диаграммы (Grid Format)…" onClick={() => setModal({ kind: "gridFormat" })} />
               <MenuDivider />
               <MenuItem
                 label={theme === "light" ? "Тёмная тема (Graphite Dark)" : "Светлая тема (Engineering Paper)"}
@@ -1005,6 +1151,8 @@ export function App() {
               <MenuItem label="Эксергетический анализ" shortcut="Ctrl+E" checked={activeTab === "exergy"} onClick={() => setActiveTab("exergy")} />
               <MenuItem label="Реконструкция сети (Retrofit A–E)" checked={activeTab === "retrofit"} onClick={() => setActiveTab("retrofit")} />
               <MenuItem label="Чувствительность, Plus/Minus и Возмущения" checked={activeTab === "sensitivity"} onClick={() => setActiveTab("sensitivity")} />
+              <MenuDivider />
+              <MenuItem label="More Plots — конструктор графиков X / Y…" disabled={!analysis} onClick={() => setModal({ kind: "morePlots" })} />
             </>
           )}
 
@@ -1012,7 +1160,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v2 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.3.0 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1035,7 +1183,7 @@ export function App() {
 
       {/* ===================== 2. MAIN CAD TOOLBAR (36px) ===================== */}
       <div
-        className="h-[36px] shrink-0 px-2 border-b flex items-center justify-between gap-2 overflow-x-auto"
+        className="no-print h-[36px] shrink-0 px-2 border-b flex items-center justify-between gap-2 overflow-x-auto"
         style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
       >
         <div className="flex items-center gap-1.5">
@@ -1198,10 +1346,46 @@ export function App() {
         </div>
       </div>
 
+      {/* Autosave Crash-Recovery Banner */}
+      {recoveryDraft && (
+        <div
+          className="no-print px-3 py-1 border-b text-[11.5px] flex items-center justify-between gap-2 shrink-0"
+          style={{ background: "var(--pinch-soft)", borderColor: "var(--pinch)", color: "var(--text-main)" }}
+        >
+          <span>
+            Найдена автосохранённая копия проекта «<b>{recoveryDraft.document.title}</b>» ({recoveryDraft.savedAt}). Восстановить?
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              className="cad-btn cad-btn-primary"
+              onClick={() => {
+                void commitDocument(recoveryDraft.document, { pushUndo: false, markDirty: true });
+                setRecoveryDraft(null);
+              }}
+            >
+              Восстановить
+            </button>
+            <button
+              className="cad-btn"
+              onClick={() => {
+                try {
+                  localStorage.removeItem(AUTOSAVE_DOC_KEY);
+                } catch {
+                  // ignore
+                }
+                setRecoveryDraft(null);
+              }}
+            >
+              Отклонить
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Error / Busy Banner */}
       {errorMsg && (
         <div
-          className="px-3 py-1 border-b text-[11.5px] flex items-center justify-between shrink-0"
+          className="no-print px-3 py-1 border-b text-[11.5px] flex items-center justify-between shrink-0"
           style={{ background: "var(--hot-soft)", borderColor: "var(--hot)", color: "var(--danger)" }}
         >
           <span>{errorMsg}</span>
@@ -1215,7 +1399,7 @@ export function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* LEFT DOCK: Project Explorer */}
         {showLeftDock && analysis && (
-          <div className="w-[228px] shrink-0 h-full overflow-hidden">
+          <div className="no-print w-[228px] shrink-0 h-full overflow-hidden">
             <ProjectExplorer
               analysis={analysis}
               selected={selected}
@@ -1239,7 +1423,7 @@ export function App() {
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {/* Primary Tab Strip */}
           <div
-            className="h-[30px] shrink-0 px-1.5 border-b flex items-center justify-between gap-1 overflow-x-auto"
+            className="no-print h-[30px] shrink-0 px-1.5 border-b flex items-center justify-between gap-1 overflow-x-auto"
             style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
           >
             <div className="flex items-center gap-0.5">
@@ -1284,7 +1468,7 @@ export function App() {
 
           {/* Central Canvas (Single or Synchronized Split View) */}
           <div
-            className="flex-1 min-h-0 flex overflow-hidden"
+            className="print-canvas flex-1 min-h-0 flex overflow-hidden"
             style={{ background: "var(--bg-paper)" }}
           >
             {!analysis ? (
@@ -1313,11 +1497,11 @@ export function App() {
             <>
               <div
                 onMouseDown={onStartBottomDrag}
-                className="h-[4px] shrink-0 cursor-row-resize hover:bg-[var(--accent)] transition-colors"
+                className="no-print h-[4px] shrink-0 cursor-row-resize hover:bg-[var(--accent)] transition-colors"
                 style={{ background: "var(--border-subtle)" }}
                 title="Потяните для изменения высоты нижней панели"
               />
-              <div style={{ height: `${bottomHeight}px` }} className="shrink-0 overflow-hidden">
+              <div style={{ height: `${bottomHeight}px` }} className="no-print shrink-0 overflow-hidden">
                 <BottomDock
                   analysis={analysis}
                   selected={selected}
@@ -1343,7 +1527,7 @@ export function App() {
 
         {/* RIGHT DOCK: Context Property Inspector + Per-HX T-Q Profile */}
         {showRightDock && analysis && (
-          <div className="w-[310px] shrink-0 h-full overflow-hidden">
+          <div className="no-print w-[310px] shrink-0 h-full overflow-hidden">
             <InspectorPanel
               analysis={analysis}
               selected={selected}
@@ -1362,7 +1546,7 @@ export function App() {
 
       {/* ===================== 4. LIVE ENGINEERING STATUS BAR (24px) ===================== */}
       <div
-        className="h-[24px] shrink-0 px-2.5 border-t flex items-center justify-between text-[11px] num"
+        className="no-print h-[24px] shrink-0 px-2.5 border-t flex items-center justify-between text-[11px] num"
         style={{ background: "var(--bg-header)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
       >
         <div className="flex items-center gap-3 overflow-hidden">
@@ -1423,7 +1607,12 @@ export function App() {
                 : "✓ Без переноса через пинч"}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v2.0</span>
+          {lastAutosaveAt && (
+            <span style={{ color: "var(--text-muted)" }} title="Последнее автосохранение в локальный буфер">
+              Автосохр. {lastAutosaveAt}
+            </span>
+          )}
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.0</span>
         </div>
       </div>
 
@@ -1491,10 +1680,20 @@ export function App() {
       {analysis && modal.kind === "report" && (
         <ReportModal analysis={analysis} onClose={() => setModal({ kind: "none" })} />
       )}
+      {modal.kind === "gridFormat" && (
+        <GridFormatModal
+          format={gridFormat}
+          onChange={setGridFormat}
+          onClose={() => setModal({ kind: "none" })}
+        />
+      )}
+      {analysis && modal.kind === "morePlots" && (
+        <MorePlotsModal analysis={analysis} onClose={() => setModal({ kind: "none" })} />
+      )}
 
       {modal.kind === "about" && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
           onClick={() => setModal({ kind: "none" })}
         >
           <div
@@ -1507,7 +1706,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v2.0 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.3.0 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -1515,22 +1714,22 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori</b> — современная инженерная рабочая станция пинч-анализа и синтеза
-                теплообменных сетей (HEN), воссоздающая и расширяющая <b>HINT 2.2</b> (Universidad de
-                Valladolid) на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
+                <b>Hitori v0.3.0</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                теплообменных сетей (HEN), обеспечивающая полный паритет с <b>HINT 2.2</b> (Universidad de
+                Valladolid) и расширенная на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
               </p>
               <div className="grid grid-cols-2 gap-1.5 num text-[11px]">
                 {[
                   ["Ctrl + O", "Открыть .int / .hitori.json"],
                   ["Ctrl + S", "Сохранить проект (.hitori.json)"],
+                  ["Ctrl + P", "Печать схемы / графика"],
                   ["Ctrl + Z / Ctrl + Y", "Отменить / Повторить"],
                   ["Ctrl + T", "Сетка теплообменников (Grid)"],
-                  ["Shift + C", "Составные кривые (CC)"],
-                  ["Shift + G", "Большая составная кривая (GCC)"],
-                  ["Ctrl + M", "Тепловой каскад (PTA)"],
-                  ["Ctrl + E", "Эксергетический анализ"],
-                  ["Shift + M", "Показать / скрыть утилиты на сетке"],
-                  ["Esc", "Выход из режима / закрыть окно"],
+                  ["Shift + Клик по ТО", "Ручной выбор петли / пути (±ΔQ)"],
+                  ["ПКМ на диаграмме", "Контекстное меню потока / ТО / утилиты"],
+                  ["Shift + C / Shift + G", "Составные кривые / БСК (GCC)"],
+                  ["Ctrl + M / Ctrl + E", "Каскад (PTA) / Эксергия"],
+                  ["Shift + M / Esc", "Шины утилит / выход из режима"],
                 ].map(([key, desc]) => (
                   <div
                     key={key}
