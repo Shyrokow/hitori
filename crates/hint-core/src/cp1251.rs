@@ -1,4 +1,4 @@
-//! Zero-dependency Windows-1251 (CP1251) to UTF-8 decoder for legacy `.int` stream names.
+//! Zero-dependency Windows-1251 (CP1251) ↔ UTF-8 codec for legacy `.int` stream, utility, and zone names.
 
 const CP1251_HIGH: [char; 128] = [
     '\u{0402}', '\u{0403}', '\u{201A}', '\u{0453}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
@@ -28,6 +28,22 @@ pub fn decode_cp1251(bytes: &[u8]) -> String {
     out
 }
 
+/// Encodes a UTF-8 string into Windows-1251 bytes (unrepresentable characters map to `b'?'`).
+pub fn encode_cp1251(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    for ch in s.chars() {
+        let code = ch as u32;
+        if code < 0x80 {
+            out.push(code as u8);
+        } else if let Some(pos) = CP1251_HIGH.iter().position(|&c| c == ch) {
+            out.push((pos + 0x80) as u8);
+        } else {
+            out.push(b'?');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,5 +53,12 @@ mod tests {
         // "Київ / Пар" in CP1251: К(CA) и(E8) ї(BF) в(E2) ' '(20) /(2F) ' '(20) П(CF) а(E0) р(F0)
         let raw = [0xCA, 0xE8, 0xBF, 0xE2, 0x20, 0x2F, 0x20, 0xCF, 0xE0, 0xF0];
         assert_eq!(decode_cp1251(&raw), "Київ / Пар");
+    }
+
+    #[test]
+    fn round_trips_cyrillic_and_engineering_symbols() {
+        let text = "Київ / Пар №1 — 120°C ± 0.5";
+        let encoded = encode_cp1251(text);
+        assert_eq!(decode_cp1251(&encoded), text);
     }
 }
