@@ -442,10 +442,15 @@ pub struct HeatExchanger {
     /// Whether the network solver successfully resolved this exchanger (`false` => indeterminate spec).
     #[serde(default = "default_true")]
     pub is_solved: bool,
-    /// Optional user-dragged horizontal position (`x` in Grid Diagram SVG coordinates).
-    /// When `None`, the UI positions the exchanger automatically from its temperature interval.
+    /// Optional user-dragged horizontal position (`x` in Grid Diagram SVG coordinates, legacy unified X).
     #[serde(default)]
     pub diagram_x: Option<f64>,
+    /// Optional user-dragged horizontal position of the HOT side node on the Grid Diagram.
+    #[serde(default)]
+    pub diagram_x_hot: Option<f64>,
+    /// Optional user-dragged horizontal position of the COLD side node on the Grid Diagram.
+    #[serde(default)]
+    pub diagram_x_cold: Option<f64>,
 }
 
 impl HeatExchanger {
@@ -951,6 +956,8 @@ impl HeatExchangerNetwork {
             cost_spec: None,
             is_solved: true,
             diagram_x: None,
+            diagram_x_hot: None,
+            diagram_x_cold: None,
         });
         Ok(id)
     }
@@ -1011,6 +1018,8 @@ impl HeatExchangerNetwork {
             cost_spec: None,
             is_solved: false,
             diagram_x: None,
+            diagram_x_hot: None,
+            diagram_x_cold: None,
         });
         let issues = self.solve_network(extra_pinches_shifted);
         Ok((id, issues))

@@ -1043,11 +1043,18 @@ export function App() {
             onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
             onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
             onRemoveExchanger={(exchangerId) => void handleRemoveExchanger(exchangerId)}
-            onMoveExchangerX={(exchangerId, diagramX) => {
+            onMoveExchangerPos={(exchangerId, diagramXHot, diagramXCold) => {
               handleUpdateDocument((d) => ({
                 ...d,
                 exchangers: d.exchangers.map((ex) =>
-                  ex.id === exchangerId ? { ...ex, diagram_x: diagramX } : ex
+                  ex.id === exchangerId
+                    ? {
+                        ...ex,
+                        diagram_x: diagramXHot === null && diagramXCold === null ? null : ex.diagram_x,
+                        diagram_x_hot: diagramXHot,
+                        diagram_x_cold: diagramXCold,
+                      }
+                    : ex
                 ),
               }));
             }}
@@ -1360,7 +1367,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе Hitori v0.3.4 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v0.3.5 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1841,7 +1848,7 @@ export function App() {
               Автосохр. {lastAutosaveAt}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.4</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v0.3.5</span>
         </div>
       </div>
 
@@ -1961,7 +1968,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе Hitori v0.3.4 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v0.3.5 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -1969,7 +1976,7 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>Hitori v0.3.4</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b>Hitori v0.3.5</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN), обеспечивающая полный паритет с <b>HINT 2.2</b> (Universidad de
                 Valladolid) и расширенная на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
               </p>
@@ -1982,7 +1989,7 @@ export function App() {
                   ["Ctrl + Z / Ctrl + Y", "Отменить / Повторить"],
                   ["Ctrl + D / Ctrl + H", "Новый поток / Новый ТО"],
                   ["Del / Backspace", "Удалить выбранный поток / ТО"],
-                  ["Перетаскивание ТО", "Двигать ТО влево/вправо по потоку"],
+                  ["Перетаскивание узлов ТО", "Двигать гор./хол. кружки независимо (наклон)"],
                   ["Shift + Клик по ТО", "Ручной выбор петли / пути (±ΔQ)"],
                   ["Ctrl + + / − / 0", "Масштаб сетки (+ / − / 100%)"],
                   ["Ctrl + P / Esc", "Печать / закрыть окно"],
