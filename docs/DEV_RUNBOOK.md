@@ -13,7 +13,8 @@ $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";"
 ## 2. Установленные инструменты (проверено)
 * **Rust:** `rustc 1.100.1` / `cargo 1.100.1` (`%USERPROFILE%\.cargo\bin`)
 * **MSVC Build Tools 2022:** `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` (компонент `VCTools`, линковщик `link.exe`)
-* **OpenJDK 21:** Eclipse Temurin 21 (для Ghidra)
+* **OpenJDK 25 (портативный, для Ghidra 12.2):** `C:\Users\Stefan\Tools\jdk25_root\jdk-25.0.5.1+2` (также установлен Temurin 21)
+* **Ghidra 12.2:** `C:\Users\Stefan\Tools\ghidra_12.2_PUBLIC` (проиндексированный кэш-проект `HintProject` в `C:\Users\Stefan\Tools\ghidra_proj\HintProject`)
 * **Node.js:** `v26.14.0`
 * **Python:** `3.12.10`
 * **Git:** `2.56.1` + **GitHub CLI (`gh`)** (аккаунт `Shyrokow`)
@@ -52,6 +53,12 @@ cargo clippy --workspace --tests -- -D warnings
 В песочнице / среде, где `rustc` не видит MSVC через COM-поиск, запускать с подключением `vcvars64.bat`:
 ```cmd
 cmd /c "call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && "%USERPROFILE%\.cargo\bin\cargo.exe" test --offline --workspace && "%USERPROFILE%\.cargo\bin\cargo.exe" clippy --offline --workspace --tests -- -D warnings"
+```
+
+### Повторный запуск скриптов Ghidra 12.2 (без переанализа `IntEn.exe`, ~8–15 с)
+```powershell
+$env:JAVA_HOME = "C:\Users\Stefan\Tools\jdk25_root\jdk-25.0.5.1+2"
+& "C:\Users\Stefan\Tools\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat" "C:\Users\Stefan\Tools\ghidra_proj" HintProject -process IntEn.exe -noanalysis -scriptPath "<папка_скриптов>" -postScript <Script.java>
 ```
 
 ---
