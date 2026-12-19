@@ -7,7 +7,7 @@ use hint_core::cost_catalog::{
     LangFactorBreakdown, LangProcessType, MaterialFactorEntry, PressureFactorEntry,
     CEPCI_1999_BASE,
 };
-use hint_core::document::{AnalysisSettings, WorkspaceDocument};
+use hint_core::document::{AnalysisSettings, AnnualizationMode, WorkspaceDocument};
 use hint_core::exergy::{analyze_exergy, ExergyAnalysisResult};
 use hint_core::expr::{sample_stream_formula, FormulaMode};
 use hint_core::feasibility::{analyze_feasibility, FeasibilityReport};
@@ -22,7 +22,7 @@ use hint_core::loops::{
     find_loops, find_paths, DisturbancesMatrix, HeatLoadLoop, HeatLoadPath, MaximumTree,
     NodeAdjacencyMatrix, ShiftCostPoint, ShiftStep,
 };
-use hint_core::model::{PhysicalProperties, Stream, StreamKind, TempEnthalpyPoint};
+use hint_core::model::{PhysicalProperties, Stream, StreamKind, TempEnthalpyPoint, TemperatureScale};
 use hint_core::pinch::{analyze_pinch, PinchResult};
 use hint_core::report::{generate_html_report, generate_markdown_report, ReportSections};
 use hint_core::retrofit::{analyze_retrofit, RetrofitAnalysisResult};
@@ -295,6 +295,62 @@ fn save_json_file(path: String, document: WorkspaceDocument) -> Result<(), Strin
 #[tauri::command]
 fn save_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(path, content).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct NewEmptyWorkspaceRequest {
+    title: String,
+    dt_min: f64,
+    temperature_scale: TemperatureScale,
+    include_default_utilities: bool,
+    hot_util_temp: Option<f64>,
+    cold_util_in: Option<f64>,
+    cold_util_out: Option<f64>,
+    hot_util_cost: Option<f64>,
+    cold_util_cost: Option<f64>,
+    lang_factor: Option<f64>,
+    interest_rate: Option<f64>,
+    lifetime_years: Option<f64>,
+    annualization_mode: Option<AnnualizationMode>,
+}
+
+#[tauri::command]
+fn new_empty_workspace(req: Option<NewEmptyWorkspaceRequest>) -> WorkspaceAnalysis {
+    let r = req.unwrap_or(NewEmptyWorkspaceRequest {
+        title: "Новый проект".to_string(),
+        dt_min: 10.0,
+        temperature_scale: TemperatureScale::Celsius,
+        include_default_utilities: true,
+        hot_util_temp: None,
+        cold_util_in: None,
+        cold_util_out: None,
+        hot_util_cost: None,
+        cold_util_cost: None,
+        lang_factor: None,
+        interest_rate: None,
+        lifetime_years: None,
+        annualization_mode: None,
+    });
+    let doc = WorkspaceDocument::empty(
+        if r.title.trim().is_empty() {
+            "Новый проект".to_string()
+        } else {
+            r.title.trim().to_string()
+        },
+        r.dt_min,
+        r.temperature_scale,
+        r.include_default_utilities,
+        r.hot_util_temp,
+        r.cold_util_in,
+        r.cold_util_out,
+        r.hot_util_cost.unwrap_or(80.0),
+        r.cold_util_cost.unwrap_or(15.0),
+        r.lang_factor.unwrap_or(3.4),
+        r.interest_rate.unwrap_or(0.10),
+        r.lifetime_years.unwrap_or(5.0),
+        r.annualization_mode.unwrap_or(AnnualizationMode::StandardCrf),
+    );
+    compute_analysis(doc)
 }
 
 #[tauri::command]
@@ -872,6 +928,7 @@ pub fn run() {
             open_json_file,
             save_json_file,
             save_text_file,
+            new_empty_workspace,
             new_demo_workspace,
             analyze_workspace,
             sweep_dt_min_cmd,

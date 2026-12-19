@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Calculator, DollarSign, GitFork, Plus, Sigma, SlidersHorizontal, Trash2, Wrench } from "lucide-react";
+import { Calculator, DollarSign, GitFork, Pencil, Plus, Sigma, SlidersHorizontal, Trash2, Wrench } from "lucide-react";
 import { evaluateEnthalpyFormula } from "../../api/tauriBridge";
 import {
   streamDh,
@@ -28,7 +28,50 @@ interface InspectorPanelProps {
   onOpenThermalVerify: (exchangerId: number) => void;
   onOpenExchangerSpec: (exchangerId: number) => void;
   onOpenSplitModal: (streamId: number) => void;
+  onOpenStreamEditor: (streamId: number | null, initialIsHot?: boolean) => void;
 }
+
+const BlurNumInput: React.FC<{
+  value: number | null;
+  digits?: number;
+  disabled?: boolean;
+  placeholder?: string;
+  onCommit: (next: number) => void;
+}> = ({ value, digits = 3, disabled = false, placeholder, onCommit }) => {
+  const formatted = value !== null && Number.isFinite(value) ? Number(value.toFixed(digits)).toString() : "";
+  const [draft, setDraft] = useState(formatted);
+  useEffect(() => setDraft(formatted), [formatted]);
+  const commit = () => {
+    const n = Number(draft.trim().replace(",", "."));
+    if (Number.isFinite(n) && (value === null || Math.abs(n - value) > 1e-7)) {
+      onCommit(n);
+    } else {
+      setDraft(formatted);
+    }
+  };
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      disabled={disabled}
+      placeholder={placeholder}
+      className="cad-input w-full num"
+      value={draft}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit();
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === "Escape") {
+          setDraft(formatted);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+};
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   analysis,
@@ -41,6 +84,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenThermalVerify,
   onOpenExchangerSpec,
   onOpenSplitModal,
+  onOpenStreamEditor,
 }) => {
   const { document: doc, hen_eval, pinch, exchanger_profiles } = analysis;
   const uT = doc.project.temperature_scale === "Kelvin" ? "K" : "°C";
@@ -306,6 +350,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
 
         <div className="flex-1 overflow-auto p-2.5 space-y-2.5 text-[11.5px]">
+          <button
+            className="cad-btn cad-btn-primary w-full justify-center py-1"
+            onClick={() => onOpenStreamEditor(s.id)}
+          >
+            <Pencil size={12} /> Открыть мастер потока…
+          </button>
+
           <label className="block">
             <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>Описание потока</span>
             <input
@@ -319,43 +370,46 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <div className="grid grid-cols-2 gap-1.5">
               <label>
                 <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>T_нач ({uT})</span>
-                <input
-                  type="number"
-                  className="cad-input w-full num"
+                <BlurNumInput
                   value={ts}
-                  onChange={(e) => setLinearField(Number(e.target.value), tt, dh)}
+                  digits={2}
+                  onCommit={(newTs) => {
+                    const phase = Math.abs(newTs - tt) < 1e-9;
+                    const newDh = phase || mcp === null ? dh : mcp * (tt - newTs);
+                    setLinearField(newTs, tt, newDh);
+                  }}
                 />
               </label>
               <label>
                 <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>T_кон ({uT})</span>
-                <input
-                  type="number"
-                  className="cad-input w-full num"
+                <BlurNumInput
                   value={tt}
-                  onChange={(e) => setLinearField(ts, Number(e.target.value), dh)}
+                  digits={2}
+                  onCommit={(newTt) => {
+                    const phase = Math.abs(ts - newTt) < 1e-9;
+                    const newDh = phase || mcp === null ? dh : mcp * (newTt - ts);
+                    setLinearField(ts, newTt, newDh);
+                  }}
                 />
               </label>
               <label>
                 <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>ΔH (кВт, −гор/+хол)</span>
-                <input
-                  type="number"
-                  className="cad-input w-full num"
-                  value={Number(dh.toFixed(3))}
-                  onChange={(e) => setLinearField(ts, tt, Number(e.target.value))}
+                <BlurNumInput
+                  value={dh}
+                  digits={3}
+                  onCommit={(newDh) => setLinearField(ts, tt, newDh)}
                 />
               </label>
               <label>
                 <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>m·cp (кВт/К)</span>
-                <input
-                  type="number"
+                <BlurNumInput
+                  value={mcp}
+                  digits={4}
                   disabled={s.is_phase_change}
-                  className="cad-input w-full num"
-                  value={mcp !== null ? Number(mcp.toFixed(4)) : ""}
                   placeholder="∞ (фаз.)"
-                  onChange={(e) => {
-                    const newCp = Math.max(0, Number(e.target.value));
-                    const sign = dh < 0 || ts > tt ? -1 : 1;
-                    setLinearField(ts, tt, sign * newCp * Math.abs(ts - tt));
+                  onCommit={(newCp) => {
+                    const cpPos = Math.max(1e-6, Math.abs(newCp));
+                    setLinearField(ts, tt, cpPos * (tt - ts));
                   }}
                 />
               </label>

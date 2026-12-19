@@ -14,6 +14,7 @@ import type {
   HtcEstimate,
   NetworkSensitivityParameter,
   NetworkSensitivityResult,
+  NewEmptyWorkspaceRequest,
   ParametricPreviewResult,
   PhysicalProperties,
   PlaceExchangerRequest,
@@ -62,6 +63,12 @@ export async function saveJsonFile(path: string, document: WorkspaceDocument): P
 
 export async function saveTextFile(path: string, content: string): Promise<void> {
   return invoke("save_text_file", { path, content });
+}
+
+export async function newEmptyWorkspace(
+  req?: NewEmptyWorkspaceRequest
+): Promise<WorkspaceAnalysis> {
+  return invoke("new_empty_workspace", { req: req ?? null });
 }
 
 export async function newDemoWorkspace(): Promise<WorkspaceAnalysis> {
