@@ -50,12 +50,13 @@ export const GridFormatModal: React.FC<GridFormatModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 no-print"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className="w-full max-w-md border rounded-sm shadow-2xl overflow-hidden"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="px-3 py-2 border-b flex items-center justify-between"
@@ -376,12 +377,13 @@ export const MorePlotsModal: React.FC<MorePlotsModalProps> = ({ analysis, onClos
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 no-print"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className="w-full max-w-4xl border rounded-sm shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         style={{ background: "var(--bg-paper)", borderColor: "var(--border)" }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="px-3 py-2 border-b flex items-center justify-between"
