@@ -653,6 +653,22 @@ export interface WorkspaceAnalysis {
   plus_minus_hints: PlusMinusHint[];
 }
 
+export interface NewEmptyWorkspaceRequest {
+  title: string;
+  dt_min: number;
+  temperature_scale: TemperatureScale;
+  include_default_utilities: boolean;
+  hot_util_temp?: number | null;
+  cold_util_in?: number | null;
+  cold_util_out?: number | null;
+  hot_util_cost?: number | null;
+  cold_util_cost?: number | null;
+  lang_factor?: number | null;
+  interest_rate?: number | null;
+  lifetime_years?: number | null;
+  annualization_mode?: AnnualizationMode | null;
+}
+
 export interface SampleFileInfo {
   name: string;
   path: string;
