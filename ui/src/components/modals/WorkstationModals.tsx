@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, Download, Plus, Trash2, X } from "lucide-react";
+import { Check, Download, GitFork, Plus, Trash2, X } from "lucide-react";
 import {
   estimateCostCorrelation,
   estimateHtc,
@@ -468,9 +468,18 @@ export const FeasibilityModal: React.FC<{
   analysis: WorkspaceAnalysis;
   onClose: () => void;
   onPlaceExchanger: (req: PlaceExchangerRequest) => Promise<void>;
-}> = ({ analysis, onClose, onPlaceExchanger }) => {
-  const { feasibility, document: doc } = analysis;
+  onOpenSplitModal: (streamId: number, initialTFrom?: number | null) => void;
+}> = ({ analysis, onClose, onPlaceExchanger, onOpenSplitModal }) => {
+  const { feasibility, document: doc, pinch } = analysis;
   const [msg, setMsg] = useState<string | null>(null);
+  const tpHot =
+    pinch.pinch_temperatures_shifted[0] !== undefined
+      ? pinch.pinch_temperatures_shifted[0] + pinch.dt_min / 2
+      : null;
+  const tpCold =
+    pinch.pinch_temperatures_shifted[0] !== undefined
+      ? pinch.pinch_temperatures_shifted[0] - pinch.dt_min / 2
+      : null;
 
   const quickMatch = async (side: "Above" | "Below", hotId: number, coldId: number) => {
     setMsg(null);
@@ -493,7 +502,11 @@ export const FeasibilityModal: React.FC<{
   };
 
   return (
-    <ModalShell title="Помощник реализуемости на пинче (PDM — клик по паре ставит ТО)" widthClass="max-w-4xl" onClose={onClose}>
+    <ModalShell
+      title="Помощник реализуемости на пинче (PDM — клик «+ ТО» ставит матч, двойной клик по H/C открывает сплит)"
+      widthClass="max-w-4xl"
+      onClose={onClose}
+    >
       <div className="space-y-3 text-[11.5px]">
         {msg && (
           <div className="p-2 rounded-xs border font-semibold" style={{ background: "var(--recovery-soft)", borderColor: "var(--recovery)" }}>
@@ -533,14 +546,50 @@ export const FeasibilityModal: React.FC<{
                   {side.matches.map((m, idx) => (
                     <tr key={idx}>
                       <td className="num font-semibold">
-                        H{m.hot_stream_id} ↔ C{m.cold_stream_id}
+                        <span
+                          className="cursor-pointer underline decoration-dotted hover:opacity-80"
+                          style={{ color: "var(--hot)" }}
+                          title="Двойной клик — расщепить горячий поток от пинча"
+                          onDoubleClick={() => {
+                            onClose();
+                            onOpenSplitModal(m.hot_stream_id, tpHot);
+                          }}
+                        >
+                          H{m.hot_stream_id}
+                        </span>
+                        {" ↔ "}
+                        <span
+                          className="cursor-pointer underline decoration-dotted hover:opacity-80"
+                          style={{ color: "var(--cold)" }}
+                          title="Двойной клик — расщепить холодный поток от пинча"
+                          onDoubleClick={() => {
+                            onClose();
+                            onOpenSplitModal(m.cold_stream_id, tpCold);
+                          }}
+                        >
+                          C{m.cold_stream_id}
+                        </span>
                       </td>
                       <td className="num text-right">{m.hot_mcp !== null ? m.hot_mcp.toFixed(2) : "∞"}</td>
                       <td className="num text-right">{m.cold_mcp !== null ? m.cold_mcp.toFixed(2) : "∞"}</td>
                       <td style={{ color: m.feasible ? "var(--recovery)" : "var(--pinch)" }}>
                         {m.feasible ? "✓ Допустимо" : "⚠ Сплит"}
                       </td>
-                      <td className="text-right">
+                      <td className="text-right whitespace-nowrap space-x-1">
+                        {!m.feasible && (
+                          <button
+                            className="cad-btn"
+                            title="Расщепить поток по правилу CP"
+                            onClick={() => {
+                              onClose();
+                              const targetId = side.side === "Above" ? m.hot_stream_id : m.cold_stream_id;
+                              const tPinch = side.side === "Above" ? tpHot : tpCold;
+                              onOpenSplitModal(targetId, tPinch);
+                            }}
+                          >
+                            <GitFork size={11} />
+                          </button>
+                        )}
                         <button
                           className={`cad-btn ${m.feasible ? "cad-btn-primary" : ""}`}
                           onClick={() => quickMatch(side.side, m.hot_stream_id, m.cold_stream_id)}

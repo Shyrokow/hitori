@@ -154,6 +154,11 @@ export interface Utility {
 export interface StreamSplit {
   stream_id: number;
   fractions: number[];
+  t_from?: number | null;
+  t_to_branches?: number[];
+  t_mix?: number | null;
+  is_isothermal?: boolean;
+  parent_branch?: number | null;
 }
 
 export type ExchangerSide =

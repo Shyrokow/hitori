@@ -27,7 +27,7 @@ interface InspectorPanelProps {
   onOpenCostWizard: (targetStreamId: number | null) => void;
   onOpenThermalVerify: (exchangerId: number) => void;
   onOpenExchangerSpec: (exchangerId: number) => void;
-  onSetSplit: (streamId: number, fractions: number[]) => Promise<void>;
+  onOpenSplitModal: (streamId: number) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -40,7 +40,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenCostWizard,
   onOpenThermalVerify,
   onOpenExchangerSpec,
-  onSetSplit,
+  onOpenSplitModal,
 }) => {
   const { document: doc, hen_eval, pinch, exchanger_profiles } = analysis;
   const uT = doc.project.temperature_scale === "Kelvin" ? "K" : "°C";
@@ -567,9 +567,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
             <button
               className="cad-btn justify-center"
-              onClick={() => onSetSplit(s.id, sp ? [] : [0.5, 0.5])}
+              onClick={() => onOpenSplitModal(s.id)}
             >
-              <GitFork size={12} /> {sp ? "Удалить расщепление" : "Расщепить поток (50% / 50%)"}
+              <GitFork size={12} />{" "}
+              {sp
+                ? `Настроить сплит (${sp.fractions.length} ветв.${sp.t_mix !== undefined && sp.t_mix !== null ? `, T_mix=${sp.t_mix.toFixed(1)}` : ""})…`
+                : "Расщепить поток (HINT Dialog 151/152)…"}
             </button>
           </div>
         </div>

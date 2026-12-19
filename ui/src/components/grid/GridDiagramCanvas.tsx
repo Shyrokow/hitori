@@ -46,7 +46,7 @@ interface GridDiagramCanvasProps {
   onClearHighlight: () => void;
   onOpenNewExchangerSpec: (hot: ExchangerSide, cold: ExchangerSide) => void;
   onOpenEditExchangerSpec: (exchangerId: number) => void;
-  onSetSplit: (streamId: number, fractions: number[]) => Promise<void>;
+  onOpenSplitModal: (streamId: number, initialTFrom?: number | null) => void;
   onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
 }
 
@@ -70,7 +70,7 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
   onClearHighlight,
   onOpenNewExchangerSpec,
   onOpenEditExchangerSpec,
-  onSetSplit,
+  onOpenSplitModal,
   onApplyShift,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -83,10 +83,6 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     side: ExchangerSide;
     label: string;
   } | null>(null);
-
-  // Split popover
-  const [splitTargetId, setSplitTargetId] = useState<number | null>(null);
-  const [splitPct, setSplitPct] = useState(50);
 
   // Inline loop/path shift state
   const activeSteps: ShiftStep[] | null = highlightedLoop?.steps ?? highlightedPath?.steps ?? null;
@@ -281,10 +277,8 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
     const isConnect = toolMode === "connect" || e.ctrlKey;
 
     if (toolMode === "split" && "ProcessStream" in side) {
-      const sid = side.ProcessStream.stream_id;
-      const existing = doc.splits.find((sp) => sp.stream_id === sid);
-      setSplitPct(existing ? Math.round(existing.fractions[0] * 100) : 50);
-      setSplitTargetId(sid);
+      onOpenSplitModal(side.ProcessStream.stream_id);
+      onToolModeChange("select");
       return;
     }
 
@@ -640,44 +634,142 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
                   </text>
                 </g>
 
-                {/* Main Rail OR Split Parallel Branches */}
+                {/* Main Rail OR Ranged 4-Segment Split Parallel Branches (HINT Dialog 151/152) */}
                 {branchYs.length >= 2 && sp ? (
-                  <g>
-                    {/* Split entry and mixing exit stubs */}
-                    <line x1={safeX1} y1={y} x2={safeX1 + 26} y2={y} stroke={color} strokeWidth={2.2} />
-                    <line x1={safeX2 - 26} y1={y} x2={safeX2} y2={y} stroke={color} strokeWidth={2.2} />
-                    <circle cx={safeX1 + 26} cy={y} r={3.5} fill={color} />
-                    <circle cx={safeX2 - 26} cy={y} r={3.5} fill="var(--bg-paper)" stroke={color} strokeWidth={1.8} />
-                    {branchYs.map((by, bi) => {
-                      const frac = sp.fractions[bi] ?? 0.5;
-                      const bSide: ExchangerSide = { ProcessStream: { stream_id: s.id, branch: bi } };
-                      return (
+                  (() => {
+                    const isRanged =
+                      !sp.is_isothermal &&
+                      (sp.t_from !== undefined && sp.t_from !== null);
+                    const tFromVal = sp.t_from ?? ts;
+                    const tMixVal = sp.t_mix ?? tt;
+                    const rawFromX = isRanged ? tempToX(tFromVal, kind) : isHot ? safeX1 + 24 : safeX2 - 24;
+                    const rawMixX = isRanged ? tempToX(tMixVal, kind) : isHot ? safeX2 - 24 : safeX1 + 24;
+
+                    let xFrom: number;
+                    let xMix: number;
+                    if (isHot) {
+                      xFrom = Math.max(safeX1 + 14, Math.min(safeX2 - 58, rawFromX));
+                      xMix = Math.max(xFrom + 46, Math.min(safeX2 - 14, rawMixX));
+                    } else {
+                      xFrom = Math.min(safeX2 - 14, Math.max(safeX1 + 58, rawFromX));
+                      xMix = Math.min(xFrom - 46, Math.max(safeX1 + 14, rawMixX));
+                    }
+                    const xLeftSplit = Math.min(xFrom, xMix);
+                    const xRightSplit = Math.max(xFrom, xMix);
+                    const mainSide: ExchangerSide = { ProcessStream: { stream_id: s.id, branch: null } };
+
+                    return (
+                      <g>
+                        {/* Left unsplit main segment (Hot upstream / Cold downstream) */}
                         <g
-                          key={`br-${bi}`}
                           className="cursor-pointer"
                           onClick={(e) =>
-                            handleSideClick(
-                              e,
-                              isHot ? "hot" : "cold",
-                              bSide,
-                              `S${s.id}[ветвь ${bi + 1}: ${(frac * 100).toFixed(0)}%]`
-                            )
+                            handleSideClick(e, isHot ? "hot" : "cold", mainSide, `S${s.id} (осн.)`)
                           }
                         >
-                          <path
-                            d={`M ${safeX1 + 26} ${y} L ${safeX1 + 42} ${by} L ${safeX2 - 42} ${by} L ${safeX2 - 26} ${y}`}
-                            fill="none"
+                          <line x1={safeX1} y1={y} x2={xLeftSplit} y2={y} stroke="transparent" strokeWidth={14} />
+                          <line
+                            x1={safeX1}
+                            y1={y}
+                            x2={xLeftSplit}
+                            y2={y}
                             stroke={color}
-                            strokeWidth={1.8}
+                            strokeWidth={2.2}
+                            markerStart={!isHot ? "url(#arr-cold)" : undefined}
                           />
-                          <line x1={safeX1 + 42} y1={by} x2={safeX2 - 42} y2={by} stroke="transparent" strokeWidth={12} />
-                          <text x={safeX1 + 48} y={by - 3} fontSize={9} fontWeight={600} fill={color} className="num">
-                            в{bi + 1}: {(frac * 100).toFixed(0)}% {mcp ? `(CP=${(mcp * frac).toFixed(2)})` : ""}
-                          </text>
                         </g>
-                      );
-                    })}
-                  </g>
+                        {/* Right unsplit main segment (Hot downstream / Cold upstream) */}
+                        <g
+                          className="cursor-pointer"
+                          onClick={(e) =>
+                            handleSideClick(e, isHot ? "hot" : "cold", mainSide, `S${s.id} (осн.)`)
+                          }
+                        >
+                          <line x1={xRightSplit} y1={y} x2={safeX2} y2={y} stroke="transparent" strokeWidth={14} />
+                          <line
+                            x1={xRightSplit}
+                            y1={y}
+                            x2={safeX2}
+                            y2={y}
+                            stroke={color}
+                            strokeWidth={2.2}
+                            markerEnd={isHot ? "url(#arr-hot)" : undefined}
+                          />
+                        </g>
+
+                        {/* Parallel Branches */}
+                        {branchYs.map((by, bi) => {
+                          const frac = sp.fractions[bi] ?? 0.5;
+                          const tToB = sp.t_to_branches?.[bi];
+                          const bSide: ExchangerSide = { ProcessStream: { stream_id: s.id, branch: bi } };
+                          const bend = Math.min(14, (xRightSplit - xLeftSplit) * 0.22);
+                          return (
+                            <g
+                              key={`br-${bi}`}
+                              className="cursor-pointer"
+                              onClick={(e) =>
+                                handleSideClick(
+                                  e,
+                                  isHot ? "hot" : "cold",
+                                  bSide,
+                                  `S${s.id}[ветвь ${bi + 1}: ${(frac * 100).toFixed(0)}%]`
+                                )
+                              }
+                            >
+                              <path
+                                d={`M ${xLeftSplit} ${y} L ${xLeftSplit + bend} ${by} L ${xRightSplit - bend} ${by} L ${xRightSplit} ${y}`}
+                                fill="none"
+                                stroke={color}
+                                strokeWidth={1.8}
+                              />
+                              <line
+                                x1={xLeftSplit + bend}
+                                y1={by}
+                                x2={xRightSplit - bend}
+                                y2={by}
+                                stroke="transparent"
+                                strokeWidth={12}
+                              />
+                              <text
+                                x={xLeftSplit + bend + 5}
+                                y={by - 3}
+                                fontSize={8.8}
+                                fontWeight={600}
+                                fill={color}
+                                className="num"
+                              >
+                                в{bi + 1}: {(frac * 100).toFixed(0)}%
+                                {mcp ? ` (CP=${(mcp * frac).toFixed(2)})` : ""}
+                                {isRanged && tToB !== undefined ? ` →${tToB.toFixed(0)}` : ""}
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Bifurcation & Mixing nodes (double-click opens SplitStreamModal) */}
+                        <g
+                          className="cursor-pointer"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSplitModal(s.id);
+                          }}
+                        >
+                          <circle cx={xFrom} cy={y} r={4} fill={color} />
+                          <circle cx={xMix} cy={y} r={4} fill="var(--bg-paper)" stroke={color} strokeWidth={1.8} />
+                          {isRanged && Math.abs(tFromVal - ts) > 0.2 && (
+                            <text x={xFrom} y={y - 8} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={color} className="num">
+                              {tFromVal.toFixed(0)}
+                            </text>
+                          )}
+                          {isRanged && Math.abs(tMixVal - tt) > 0.2 && (
+                            <text x={xMix} y={y - 8} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={color} className="num">
+                              {tMixVal.toFixed(0)}
+                            </text>
+                          )}
+                        </g>
+                      </g>
+                    );
+                  })()
                 ) : (
                   <g
                     className="cursor-pointer"
@@ -905,54 +997,6 @@ export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
             );
           })}
         </svg>
-
-        {/* Stream Split Popover */}
-        {splitTargetId !== null && (
-          <div
-            className="fixed top-28 right-84 z-40 w-72 border rounded-sm shadow-lg p-3"
-            style={{ background: "var(--bg-paper)", borderColor: "var(--accent)" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-semibold text-[12px]">Расщепление потока S{splitTargetId}</span>
-              <button className="cad-btn" onClick={() => setSplitTargetId(null)}>
-                <X size={12} />
-              </button>
-            </div>
-            <div className="text-[11px] mb-2">
-              Ветвь 1: <b className="num">{splitPct}%</b> · Ветвь 2: <b className="num">{100 - splitPct}%</b>
-            </div>
-            <input
-              type="range"
-              min={10}
-              max={90}
-              value={splitPct}
-              onChange={(e) => setSplitPct(Number(e.target.value))}
-              className="w-full mb-3"
-            />
-            <div className="flex gap-1.5">
-              <button
-                className="cad-btn cad-btn-primary flex-1 justify-center"
-                onClick={async () => {
-                  await onSetSplit(splitTargetId, [splitPct / 100, (100 - splitPct) / 100]);
-                  setSplitTargetId(null);
-                  onToolModeChange("select");
-                }}
-              >
-                Применить сплит
-              </button>
-              <button
-                className="cad-btn"
-                onClick={async () => {
-                  await onSetSplit(splitTargetId, []);
-                  setSplitTargetId(null);
-                }}
-              >
-                Снять
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

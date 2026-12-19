@@ -31,6 +31,7 @@ import {
 import {
   analyzeWorkspace,
   applyLoopPathShift,
+  autoCalculateSplitTemps,
   isTauriRuntime,
   listSampleIntFiles,
   newDemoWorkspace,
@@ -42,7 +43,7 @@ import {
   placeParametricExchanger,
   removeExchanger,
   saveJsonFile,
-  setStreamSplit,
+  setRangedSplit,
   sweepDtMin,
   updateExchanger,
 } from "./api/tauriBridge";
@@ -73,6 +74,7 @@ import {
   ThermalVerifyModal,
 } from "./components/modals/WorkstationModals";
 import { ExchangerSpecModal } from "./components/modals/ExchangerSpecModal";
+import { SplitStreamModal } from "./components/modals/SplitStreamModal";
 import {
   defaultPhysicalProps,
   type ExchangerSide,
@@ -85,6 +87,7 @@ import {
   type SampleFileInfo,
   type ShiftStep,
   type Stream,
+  type StreamSplit,
   type WorkspaceAnalysis,
   type WorkspaceDocument,
 } from "./types/hint";
@@ -117,6 +120,7 @@ type ActiveModal =
   | { kind: "htc"; streamId: number }
   | { kind: "thermal"; exchangerId: number }
   | { kind: "exchangerSpec"; exchangerId: number | null; hot?: ExchangerSide; cold?: ExchangerSide }
+  | { kind: "split"; streamId: number; initialTFrom?: number | null }
   | { kind: "cost"; targetStreamId: number | null }
   | { kind: "feasibility" }
   | { kind: "areas" }
@@ -475,13 +479,16 @@ export function App() {
     [applyAnalysisMutation, selected]
   );
 
-  const handleSetSplit = useCallback(
-    async (streamId: number, fractions: number[]) => {
-      try {
-        await applyAnalysisMutation((doc) => setStreamSplit(doc, streamId, fractions));
-      } catch (err) {
-        setErrorMsg(`Ошибка разветвления потока: ${String(err)}`);
-      }
+  const handleApplyRangedSplit = useCallback(
+    async (streamId: number, split: StreamSplit | null) => {
+      await applyAnalysisMutation((doc) => setRangedSplit(doc, streamId, split));
+    },
+    [applyAnalysisMutation]
+  );
+
+  const handleAutoCalcSplitTemps = useCallback(
+    async (streamId: number) => {
+      await applyAnalysisMutation((doc) => autoCalculateSplitTemps(doc, streamId));
     },
     [applyAnalysisMutation]
   );
@@ -731,7 +738,9 @@ export function App() {
             onOpenEditExchangerSpec={(exchangerId) =>
               setModal({ kind: "exchangerSpec", exchangerId })
             }
-            onSetSplit={handleSetSplit}
+            onOpenSplitModal={(streamId, initialTFrom) =>
+              setModal({ kind: "split", streamId, initialTFrom })
+            }
             onApplyShift={handleApplyShift}
           />
         );
@@ -1331,7 +1340,7 @@ export function App() {
               onOpenCostWizard={(targetStreamId) => setModal({ kind: "cost", targetStreamId })}
               onOpenThermalVerify={(exchangerId) => setModal({ kind: "thermal", exchangerId })}
               onOpenExchangerSpec={(exchangerId) => setModal({ kind: "exchangerSpec", exchangerId })}
-              onSetSplit={handleSetSplit}
+              onOpenSplitModal={(streamId) => setModal({ kind: "split", streamId })}
             />
           </div>
         )}
@@ -1430,6 +1439,16 @@ export function App() {
           onSubmit={handlePlaceParametricExchanger}
         />
       )}
+      {analysis && modal.kind === "split" && (
+        <SplitStreamModal
+          analysis={analysis}
+          streamId={modal.streamId}
+          initialTFrom={modal.initialTFrom}
+          onClose={() => setModal({ kind: "none" })}
+          onApplySplit={handleApplyRangedSplit}
+          onAutoCalcTemps={handleAutoCalcSplitTemps}
+        />
+      )}
       {analysis && modal.kind === "cost" && (
         <CostAndLangModal
           targetStreamId={modal.targetStreamId}
@@ -1443,6 +1462,9 @@ export function App() {
           analysis={analysis}
           onClose={() => setModal({ kind: "none" })}
           onPlaceExchanger={handlePlaceExchanger}
+          onOpenSplitModal={(streamId, initialTFrom) =>
+            setModal({ kind: "split", streamId, initialTFrom })
+          }
         />
       )}
       {analysis && modal.kind === "areas" && (

@@ -24,6 +24,7 @@ import type {
   ShiftStep,
   Stream,
   StreamKind,
+  StreamSplit,
   TempEnthalpyPoint,
   ThermalVerificationInput,
   ThermalVerificationResult,
@@ -122,6 +123,21 @@ export async function setStreamSplit(
   fractions: number[]
 ): Promise<WorkspaceAnalysis> {
   return invoke("set_stream_split_cmd", { document, streamId, fractions });
+}
+
+export async function setRangedSplit(
+  document: WorkspaceDocument,
+  streamId: number,
+  split: StreamSplit | null
+): Promise<WorkspaceAnalysis> {
+  return invoke("set_ranged_split_cmd", { document, streamId, split });
+}
+
+export async function autoCalculateSplitTemps(
+  document: WorkspaceDocument,
+  streamId: number
+): Promise<WorkspaceAnalysis> {
+  return invoke("auto_calculate_split_temps_cmd", { document, streamId });
 }
 
 export async function applyLoopPathShift(
